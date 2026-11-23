@@ -115,6 +115,13 @@ describe('Billing Server Actions (Stripe Test Mode)', () => {
       // Verify workspace stored the new customer ID
       const updatedWs = await Workspace.findById(workspaceId);
       expect(updatedWs?.stripeCustomerId).toBe('cus_test_123');
+
+      // Verify promotional codes are allowed at checkout
+      expect(mockStripeCheckoutSessionsCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allow_promotion_codes: true,
+        })
+      );
     });
 
     it('reuses existing stripeCustomerId without recreating customer', async () => {

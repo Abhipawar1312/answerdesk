@@ -56,6 +56,7 @@ export async function createCheckoutSessionAction(
       checkoutSession = await stripe.checkout.sessions.create({
         customer: customerId,
         mode: 'subscription',
+        allow_promotion_codes: true,
         line_items: [
           {
             price: STRIPE_CONFIG.proPriceId,
@@ -99,6 +100,7 @@ export async function createCheckoutSessionAction(
         checkoutSession = await stripe.checkout.sessions.create({
           customer: customerId,
           mode: 'subscription',
+          allow_promotion_codes: true,
           line_items: [
             {
               price: STRIPE_CONFIG.proPriceId,

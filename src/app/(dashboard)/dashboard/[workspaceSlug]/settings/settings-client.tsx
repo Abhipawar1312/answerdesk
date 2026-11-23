@@ -207,6 +207,19 @@ export function SettingsClient({
           </div>
         </div>
 
+        {plan === 'free' && (
+          <div className="flex items-center gap-2.5 p-3 rounded-xl border border-primary/20 bg-primary/5 text-xs text-foreground">
+            <span className="text-base">🏷️</span>
+            <p className="text-[11px] text-muted-foreground leading-normal">
+              <strong className="text-foreground font-semibold">Special Launch Offer:</strong> Enter promo code{' '}
+              <code className="font-mono font-bold text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20">
+                LAUNCH50
+              </code>{' '}
+              at checkout for 50% off your first month!
+            </p>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border/60">
           <p className="text-xs text-muted-foreground leading-relaxed">
             {plan === 'free'
