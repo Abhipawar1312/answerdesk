@@ -227,15 +227,11 @@ export default function LandingPage() {
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">For businesses delivering 24/7 customer support.</p>
                   
-                  <div className="mt-6 space-y-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-4xl font-bold tracking-tight text-foreground">₹499</span>
-                      <span className="text-base text-muted-foreground line-through">₹999</span>
-                      <span className="text-xs text-muted-foreground font-medium">/ first month</span>
-                    </div>
-                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-primary/20 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary">
-                      <span>🏷️ Use code <strong className="font-mono font-bold tracking-wide">LAUNCH50</strong> at checkout</span>
-                    </div>
+                  <div className="mt-6 flex items-baseline gap-1">
+                    <span className="text-4xl font-bold tracking-tight">
+                      {process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE || '₹999'}
+                    </span>
+                    <span className="text-xs text-muted-foreground font-medium">/ month</span>
                   </div>
 
                   <ul className="mt-8 space-y-3.5 text-xs text-muted-foreground">
