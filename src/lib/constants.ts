@@ -1,3 +1,6 @@
+export type WorkspacePlan = 'free' | 'pro' | 'premium';
+export type BillingInterval = 'monthly' | 'yearly';
+
 export const RESERVED_SLUGS = [
   'login',
   'signup',
@@ -25,18 +28,162 @@ export const PLAN_LIMITS = {
   free: {
     maxWorkspaces: 1,
     monthlyMessages: 100,
+    dailyMessages: 50,
     maxDocuments: 5,
     maxChunks: 200,
     maxFileSizeMB: 5,
+    testMessagesPerHour: 20,
     allowedFileTypes: ['application/pdf', 'text/plain', 'text/markdown'],
   },
   pro: {
     maxWorkspaces: 1,
     monthlyMessages: 2500,
+    dailyMessages: 500,
     maxDocuments: 50,
     maxChunks: 2500,
     maxFileSizeMB: 20,
+    testMessagesPerHour: 20,
     allowedFileTypes: ['application/pdf', 'text/plain', 'text/markdown'],
+  },
+  premium: {
+    maxWorkspaces: 1,
+    monthlyMessages: 5000,
+    dailyMessages: 1000,
+    maxDocuments: 100,
+    maxChunks: 5000,
+    maxFileSizeMB: 25,
+    testMessagesPerHour: 50,
+    allowedFileTypes: ['application/pdf', 'text/plain', 'text/markdown'],
+  },
+} as const;
+
+export interface PlanFeatureItem {
+  prefix?: string;
+  emphasis?: string;
+  suffix?: string;
+  secondaryEmphasis?: string;
+  trailing?: string;
+}
+
+export const PLAN_CATALOG: Record<
+  WorkspacePlan,
+  {
+    id: WorkspacePlan;
+    name: string;
+    billingLabel: string | null;
+    floatingBadge: string | null;
+    description: string;
+    periodLabel: string;
+    subNote: string;
+    defaultPrice: string;
+    features: readonly PlanFeatureItem[];
+    compactFeatures: readonly PlanFeatureItem[];
+  }
+> = {
+  free: {
+    id: 'free',
+    name: 'Free',
+    billingLabel: null,
+    floatingBadge: null,
+    description: 'For small websites, testing, and prototypes.',
+    periodLabel: '/ month',
+    subNote: 'Free forever · No credit card required',
+    defaultPrice: '₹0',
+    features: [
+      { emphasis: `${PLAN_LIMITS.free.monthlyMessages} AI answers`, suffix: ' every month' },
+      { emphasis: `${PLAN_LIMITS.free.dailyMessages} questions/day`, suffix: ' burst cap' },
+      {
+        prefix: 'Up to ',
+        emphasis: `${PLAN_LIMITS.free.maxDocuments} source documents`,
+        suffix: ' (',
+        secondaryEmphasis: `${PLAN_LIMITS.free.maxFileSizeMB}MB`,
+        trailing: ' each)',
+      },
+      { emphasis: `${PLAN_LIMITS.free.maxChunks} searchable vector chunks` },
+      { emphasis: 'English, Hindi & Marathi', suffix: ' processing' },
+      { emphasis: `${PLAN_LIMITS.free.testMessagesPerHour} sandbox test chats`, suffix: ' / hour' },
+    ],
+    compactFeatures: [
+      { emphasis: `${PLAN_LIMITS.free.monthlyMessages}`, suffix: ` messages/month · ${PLAN_LIMITS.free.dailyMessages}/day` },
+      { emphasis: `${PLAN_LIMITS.free.maxDocuments} docs`, suffix: ` (${PLAN_LIMITS.free.maxFileSizeMB}MB max) · ${PLAN_LIMITS.free.maxChunks} chunks` },
+      { emphasis: `${PLAN_LIMITS.free.testMessagesPerHour}`, suffix: ' sandbox test chats/hr' },
+    ],
+  },
+  pro: {
+    id: 'pro',
+    name: 'Pro',
+    billingLabel: 'MONTHLY',
+    floatingBadge: 'MOST POPULAR',
+    description: 'For growing websites needing flexible monthly billing.',
+    periodLabel: '/ month',
+    subNote: 'Billed monthly · Cancel anytime',
+    defaultPrice: '₹999',
+    features: [
+      { emphasis: `${PLAN_LIMITS.pro.monthlyMessages.toLocaleString('en-IN')} AI answers`, suffix: ' every month' },
+      { emphasis: `${PLAN_LIMITS.pro.dailyMessages.toLocaleString('en-IN')} questions/day`, suffix: ' burst protection' },
+      {
+        prefix: 'Up to ',
+        emphasis: `${PLAN_LIMITS.pro.maxDocuments} knowledge documents`,
+        suffix: ' (',
+        secondaryEmphasis: `${PLAN_LIMITS.pro.maxFileSizeMB}MB`,
+        trailing: ' each)',
+      },
+      { emphasis: `${PLAN_LIMITS.pro.maxChunks.toLocaleString('en-IN')} searchable vector chunks` },
+      { suffix: 'Strict origin domain security locking' },
+      { emphasis: `${PLAN_LIMITS.pro.testMessagesPerHour} sandbox test chats`, suffix: ' / hour' },
+    ],
+    compactFeatures: [
+      {
+        emphasis: PLAN_LIMITS.pro.monthlyMessages.toLocaleString('en-IN'),
+        suffix: ` messages/month · ${PLAN_LIMITS.pro.dailyMessages}/day`,
+      },
+      {
+        emphasis: `${PLAN_LIMITS.pro.maxDocuments} docs`,
+        suffix: ` (${PLAN_LIMITS.pro.maxFileSizeMB}MB max) · ${PLAN_LIMITS.pro.maxChunks.toLocaleString('en-IN')} chunks`,
+      },
+      { emphasis: `${PLAN_LIMITS.pro.testMessagesPerHour}`, suffix: ' sandbox test chats/hr' },
+    ],
+  },
+  premium: {
+    id: 'premium',
+    name: 'Business',
+    billingLabel: 'ANNUAL · SAVE 25%',
+    floatingBadge: null,
+    description: 'For high-traffic support teams needing higher limits and annual savings.',
+    periodLabel: '/ year',
+    subNote: '₹750/month equivalent · Save ₹2,989/year',
+    defaultPrice: '₹8,999',
+    features: [
+      {
+        emphasis: `${PLAN_LIMITS.premium.monthlyMessages.toLocaleString('en-IN')} AI answers`,
+        suffix: ' every month (2× Pro)',
+      },
+      {
+        emphasis: `${PLAN_LIMITS.premium.dailyMessages.toLocaleString('en-IN')} questions/day`,
+        suffix: ' burst protection',
+      },
+      {
+        prefix: 'Up to ',
+        emphasis: `${PLAN_LIMITS.premium.maxDocuments} knowledge documents`,
+        suffix: ' (',
+        secondaryEmphasis: `${PLAN_LIMITS.premium.maxFileSizeMB}MB`,
+        trailing: ' each)',
+      },
+      { emphasis: `${PLAN_LIMITS.premium.maxChunks.toLocaleString('en-IN')} searchable vector chunks` },
+      { emphasis: `${PLAN_LIMITS.premium.testMessagesPerHour} sandbox test chats`, suffix: ' / hour (2.5× Pro)' },
+      { suffix: 'All Pro security & citation privacy controls' },
+    ],
+    compactFeatures: [
+      {
+        emphasis: PLAN_LIMITS.premium.monthlyMessages.toLocaleString('en-IN'),
+        suffix: ` msgs/mo · ${PLAN_LIMITS.premium.dailyMessages.toLocaleString('en-IN')}/day`,
+      },
+      {
+        emphasis: `${PLAN_LIMITS.premium.maxDocuments} docs`,
+        suffix: ` (${PLAN_LIMITS.premium.maxFileSizeMB}MB max) · ${PLAN_LIMITS.premium.maxChunks.toLocaleString('en-IN')} chunks`,
+      },
+      { emphasis: `${PLAN_LIMITS.premium.testMessagesPerHour} sandbox tests/hr`, suffix: ' (2.5× Pro)' },
+    ],
   },
 } as const;
 

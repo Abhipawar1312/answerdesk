@@ -13,6 +13,7 @@ const mockStripeBillingPortalSessionsCreate = vi.fn();
 vi.mock('@/lib/stripe/client', () => ({
   STRIPE_CONFIG: {
     proPriceId: 'price_test_pro_123',
+    premiumPriceId: 'price_test_premium_yearly_456',
     webhookSecret: 'whsec_test_secret',
   },
   getStripe: () => ({
@@ -87,7 +88,7 @@ describe('Billing Server Actions (Stripe Test Mode)', () => {
       { _id: workspaceId },
       {
         $set: { plan: 'free' },
-        $unset: { stripeCustomerId: 1, stripeSubscriptionId: 1 },
+        $unset: { stripeCustomerId: 1, stripeSubscriptionId: 1, billingInterval: 1 },
       }
     );
   });
@@ -116,10 +117,65 @@ describe('Billing Server Actions (Stripe Test Mode)', () => {
       const updatedWs = await Workspace.findById(workspaceId);
       expect(updatedWs?.stripeCustomerId).toBe('cus_test_123');
 
-      // Verify promotional codes are allowed at checkout
+      // Verify promotional codes are allowed and monthly Pro price is selected by default
       expect(mockStripeCheckoutSessionsCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           allow_promotion_codes: true,
+          line_items: [{ price: 'price_test_pro_123', quantity: 1 }],
+          metadata: expect.objectContaining({ targetPlan: 'pro', billingInterval: 'monthly' }),
+        })
+      );
+    });
+
+    it('uses Premium annual price ID when premium tier is selected', async () => {
+      await Workspace.updateOne(
+        { _id: workspaceId },
+        { $set: { stripeCustomerId: 'cus_yearly_123' } }
+      );
+
+      mockStripeCheckoutSessionsCreate.mockResolvedValueOnce({
+        id: 'cs_test_yearly',
+        url: 'https://checkout.stripe.com/pay/cs_test_yearly',
+      });
+
+      const res = await createCheckoutSessionAction('billing-ws', 'premium');
+      expect(res.success).toBe(true);
+      expect(res.url).toBe('https://checkout.stripe.com/pay/cs_test_yearly');
+      expect(mockStripeCheckoutSessionsCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customer: 'cus_yearly_123',
+          line_items: [{ price: 'price_test_premium_yearly_456', quantity: 1 }],
+          metadata: expect.objectContaining({ targetPlan: 'premium', billingInterval: 'yearly' }),
+          subscription_data: {
+            metadata: expect.objectContaining({ targetPlan: 'premium', billingInterval: 'yearly' }),
+          },
+        })
+      );
+    });
+
+    it('preserves premium tier when recovering from a stale Stripe customer', async () => {
+      await Workspace.updateOne(
+        { _id: workspaceId },
+        { $set: { stripeCustomerId: 'cus_stale_999' } }
+      );
+
+      mockStripeCheckoutSessionsCreate
+        .mockRejectedValueOnce(new Error('No such customer: cus_stale_999'))
+        .mockResolvedValueOnce({
+          id: 'cs_test_recovered_yearly',
+          url: 'https://checkout.stripe.com/pay/cs_test_recovered_yearly',
+        });
+      mockStripeCustomersCreate.mockResolvedValueOnce({ id: 'cus_fresh_yearly' });
+
+      const res = await createCheckoutSessionAction('billing-ws', 'premium');
+      expect(res.success).toBe(true);
+      expect(res.url).toBe('https://checkout.stripe.com/pay/cs_test_recovered_yearly');
+      expect(mockStripeCustomersCreate).toHaveBeenCalledTimes(1);
+      expect(mockStripeCheckoutSessionsCreate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          customer: 'cus_fresh_yearly',
+          line_items: [{ price: 'price_test_premium_yearly_456', quantity: 1 }],
+          metadata: expect.objectContaining({ targetPlan: 'premium', billingInterval: 'yearly' }),
         })
       );
     });
@@ -155,6 +211,17 @@ describe('Billing Server Actions (Stripe Test Mode)', () => {
       expect(res.success).toBe(false);
       expect(res.error).toContain('already on the Pro plan');
     });
+
+    it('rejects upgrade if workspace is already on Business (premium) plan', async () => {
+      await Workspace.updateOne(
+        { _id: workspaceId },
+        { $set: { plan: 'premium' } }
+      );
+
+      const res = await createCheckoutSessionAction('billing-ws', 'premium');
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('already on the Business plan');
+    });
   });
 
   describe('createCustomerPortalAction', () => {
@@ -174,6 +241,7 @@ describe('Billing Server Actions (Stripe Test Mode)', () => {
       expect(mockStripeBillingPortalSessionsCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           customer: 'cus_portal_123',
+          return_url: 'http://test.answerdesk.app/dashboard/billing-ws/settings?portal_return=1',
         })
       );
     });

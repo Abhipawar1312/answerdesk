@@ -1,11 +1,13 @@
 'use client';
 
 import { useState, useEffect, useSyncExternalStore } from 'react';
-import { Globe, Plus, Trash2, Check, Copy, Shield, Gauge, CreditCard, Loader2, AlertTriangle } from 'lucide-react';
+import { Globe, Plus, Trash2, Check, Copy, Shield, Gauge, CreditCard, Loader2, AlertTriangle, Calendar } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { updateAllowedOriginsAction, updateWidgetDisplaySettingsAction } from '@/actions/settings';
 import { createCheckoutSessionAction, createCustomerPortalAction } from '@/actions/billing';
+import { PLAN_CATALOG, type BillingInterval, type WorkspacePlan } from '@/lib/constants';
+import { formatDate } from '@/lib/date';
 import { isValidAllowedOrigin } from '@/lib/origins';
 import { useWorkspaceUsage } from '@/components/dashboard/dashboard-shell';
 
@@ -18,7 +20,12 @@ interface SettingsClientProps {
   workspaceName?: string;
   allowedOrigins: string[];
   hideCitationsInWidget?: boolean;
-  plan: 'free' | 'pro';
+  plan: WorkspacePlan;
+  billingInterval?: BillingInterval | null;
+  scheduledPlan?: WorkspacePlan | null;
+  scheduledChangeAt?: string | null;
+  monthlyPrice?: string;
+  premiumPrice?: string;
   monthlyMessageCount: number;
   messageLimit: number;
 }
@@ -28,6 +35,11 @@ export function SettingsClient({
   allowedOrigins: initialOrigins,
   hideCitationsInWidget: initialHideCitations = false,
   plan: initialPlan,
+  billingInterval: initialBillingInterval = null,
+  scheduledPlan: initialScheduledPlan = null,
+  scheduledChangeAt: initialScheduledChangeAt = null,
+  monthlyPrice = '₹999',
+  premiumPrice = '₹8,999',
   monthlyMessageCount: initialMonthlyMessageCount,
   messageLimit: initialMessageLimit,
 }: SettingsClientProps) {
@@ -35,9 +47,10 @@ export function SettingsClient({
   const usage = useWorkspaceUsage();
   const monthlyMessageCount = usage?.monthlyMessageCount ?? initialMonthlyMessageCount;
   const messageLimit = usage?.messageLimit ?? initialMessageLimit;
-  const plan = (usage?.plan ?? initialPlan) as 'free' | 'pro';
-
-  // Request fresh server usage on mount
+  const plan = (usage?.plan ?? initialPlan) as WorkspacePlan;
+  const billingInterval = usage?.billingInterval ?? initialBillingInterval;
+  const scheduledPlan = (usage?.scheduledPlan ?? initialScheduledPlan) as WorkspacePlan | null;
+  const scheduledChangeAt = usage?.scheduledChangeAt ?? initialScheduledChangeAt;
   useEffect(() => {
     usage?.refreshUsage?.();
   }, [usage]);
@@ -50,32 +63,42 @@ export function SettingsClient({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [isBillingLoading, setIsBillingLoading] = useState(false);
+  const [loadingBillingTarget, setLoadingBillingTarget] = useState<
+    'pro' | 'premium' | 'portal-pro' | 'portal-premium' | null
+  >(null);
   const [billingError, setBillingError] = useState<string | null>(null);
 
-  const handleBillingAction = async () => {
-    setIsBillingLoading(true);
+  const handleCheckout = async (targetPlan: 'pro' | 'premium') => {
+    setLoadingBillingTarget(targetPlan);
     setBillingError(null);
     try {
-      if (plan === 'free') {
-        const res = await createCheckoutSessionAction(workspaceSlug);
-        if (res.success && res.url) {
-          window.location.href = res.url;
-        } else {
-          setBillingError(res.error || 'Failed to start checkout.');
-        }
+      const res = await createCheckoutSessionAction(workspaceSlug, targetPlan);
+      if (res.success && res.url) {
+        window.location.href = res.url;
       } else {
-        const res = await createCustomerPortalAction(workspaceSlug);
-        if (res.success && res.url) {
-          window.location.href = res.url;
-        } else {
-          setBillingError(res.error || 'Failed to open billing portal.');
-        }
+        setBillingError(res.error || 'Failed to start checkout.');
       }
     } catch {
       setBillingError('An unexpected error occurred contacting the payment server.');
     } finally {
-      setIsBillingLoading(false);
+      setLoadingBillingTarget(null);
+    }
+  };
+
+  const handleOpenPortal = async (target: 'portal-pro' | 'portal-premium') => {
+    setLoadingBillingTarget(target);
+    setBillingError(null);
+    try {
+      const res = await createCustomerPortalAction(workspaceSlug);
+      if (res.success && res.url) {
+        window.location.href = res.url;
+      } else {
+        setBillingError(res.error || 'Failed to open billing portal.');
+      }
+    } catch {
+      setBillingError('An unexpected error occurred contacting the payment server.');
+    } finally {
+      setLoadingBillingTarget(null);
     }
   };
 
@@ -186,7 +209,14 @@ export function SettingsClient({
             </div>
           </div>
           <span className="uppercase text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
-            {plan} Tier
+            {plan === 'free'
+              ? PLAN_CATALOG.free.name
+              : plan === 'premium'
+                ? `${PLAN_CATALOG.premium.name} · Annual`
+                : billingInterval === 'yearly'
+                  ? `${PLAN_CATALOG.pro.name} · Annual`
+                  : `${PLAN_CATALOG.pro.name} · Monthly`}{' '}
+            Tier
           </span>
         </div>
 
@@ -207,35 +237,269 @@ export function SettingsClient({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border/60">
-          <p className="text-xs text-muted-foreground leading-relaxed">
-            {plan === 'free'
-              ? 'Free tier includes 100 customer messages per month. Upgrade to Pro for 2,500 messages, 50 document slots, and custom branding.'
-              : 'Pro tier active with 2,500 monthly messages and 50 knowledge base slots.'}
-          </p>
-          <Button
-            size="sm"
-            onClick={handleBillingAction}
-            disabled={isBillingLoading}
-            className="text-xs shrink-0 sm:ml-4 flex items-center gap-1.5 h-8.5 px-4 rounded-xl font-medium shadow-2xs"
+        {scheduledPlan && (
+          <div className="flex items-start gap-2.5 p-3.5 rounded-xl border border-amber-500/25 bg-amber-500/10 text-xs">
+            <Calendar className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+            <div className="text-muted-foreground leading-relaxed">
+              {scheduledPlan === 'free' ? (
+                <>
+                  <span className="font-semibold text-foreground">Scheduled cancellation:</span>{' '}
+                  Your subscription will end{' '}
+                  {scheduledChangeAt ? (
+                    <>
+                      on <strong className="text-foreground">{formatDate(scheduledChangeAt)}</strong>
+                    </>
+                  ) : (
+                    'at the end of your current billing period'
+                  )}
+                  . You retain full {PLAN_CATALOG[plan].name} access until then.
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold text-foreground">Scheduled plan change:</span>{' '}
+                  Your workspace will switch to{' '}
+                  <strong className="text-foreground">{PLAN_CATALOG[scheduledPlan].name}</strong>{' '}
+                  {scheduledChangeAt ? (
+                    <>
+                      on <strong className="text-foreground">{formatDate(scheduledChangeAt)}</strong>
+                    </>
+                  ) : (
+                    'at the end of your current billing period'
+                  )}
+                  . You retain full {PLAN_CATALOG[plan].name} features until then.
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 3 Direct Plan Cards: Free, Pro (Recommended), Business (Annual) */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-3 border-t border-border/60 items-stretch">
+          {/* Card 1: Free */}
+          <div
+            className={`rounded-xl border p-4 flex flex-col justify-between gap-4 ${
+              plan === 'free'
+                ? 'border-primary/60 bg-primary/5'
+                : 'border-border/70 bg-muted/20'
+            }`}
           >
-            {isBillingLoading ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Connecting...
-              </>
-            ) : plan === 'free' ? (
-              <>
-                <CreditCard className="w-3.5 h-3.5" />
-                Upgrade to Pro
-              </>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">{PLAN_CATALOG.free.name}</h3>
+                {plan === 'free' && (
+                  <span className="rounded-full bg-primary/15 text-primary px-2 py-0.5 text-[10px] font-semibold">
+                    Current Plan
+                  </span>
+                )}
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-2xl font-bold text-foreground">
+                  {PLAN_CATALOG.free.defaultPrice}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {PLAN_CATALOG.free.periodLabel}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                {PLAN_CATALOG.free.description}
+              </p>
+              <ul className="space-y-1.5 text-[11px] text-muted-foreground">
+                {PLAN_CATALOG.free.compactFeatures.map((item, idx) => (
+                  <li key={idx} className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span>
+                      {item.emphasis && (
+                        <strong className="font-semibold text-foreground">{item.emphasis}</strong>
+                      )}
+                      {item.suffix}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="text-[11px] text-muted-foreground font-medium pt-2 border-t border-border/50">
+              {plan === 'free' ? 'Active free baseline tier' : 'Included baseline'}
+            </div>
+          </div>
+
+          {/* Card 2: Pro (Recommended Monthly) */}
+          <div
+            className={`relative rounded-xl p-4 flex flex-col justify-between gap-4 ${
+              plan === 'pro'
+                ? 'border-2 border-primary bg-primary/5 shadow-md shadow-primary/10'
+                : 'border-2 border-primary/80 bg-card shadow-md shadow-primary/10 ring-1 ring-primary/15'
+            }`}
+          >
+            <div className="absolute -top-2.5 right-4 rounded-full bg-primary px-2.5 py-0.5 text-[9px] font-semibold tracking-wider text-primary-foreground uppercase shadow-xs">
+              {PLAN_CATALOG.pro.floatingBadge}
+            </div>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">{PLAN_CATALOG.pro.name}</h3>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                    plan === 'pro'
+                      ? 'bg-primary/15 text-primary'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {plan === 'pro' ? 'Current Plan' : PLAN_CATALOG.pro.billingLabel}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-2xl font-bold text-foreground">{monthlyPrice}</span>
+                <span className="text-xs text-muted-foreground">
+                  {PLAN_CATALOG.pro.periodLabel}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                {PLAN_CATALOG.pro.description}
+              </p>
+              <ul className="space-y-1.5 text-[11px] text-muted-foreground">
+                {PLAN_CATALOG.pro.compactFeatures.map((item, idx) => (
+                  <li key={idx} className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span>
+                      {item.emphasis && (
+                        <strong className="font-semibold text-foreground">{item.emphasis}</strong>
+                      )}
+                      {item.suffix}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {plan === 'free' ? (
+              <Button
+                size="sm"
+                onClick={() => handleCheckout('pro')}
+                disabled={loadingBillingTarget !== null}
+                className="w-full text-xs flex items-center justify-center gap-1.5 h-8.5 rounded-xl font-semibold shadow-sm"
+              >
+                {loadingBillingTarget === 'pro' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Connecting...
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-3.5 h-3.5" />
+                    Upgrade to Pro
+                  </>
+                )}
+              </Button>
             ) : (
-              <>
-                <CreditCard className="w-3.5 h-3.5" />
-                Manage Billing
-              </>
+              <Button
+                size="sm"
+                variant={plan === 'pro' ? 'default' : 'secondary'}
+                onClick={() => handleOpenPortal('portal-pro')}
+                disabled={loadingBillingTarget !== null}
+                className="w-full text-xs flex items-center justify-center gap-1.5 h-8.5 rounded-xl font-medium"
+              >
+                {loadingBillingTarget === 'portal-pro' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Connecting...
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-3.5 h-3.5" />
+                    {plan === 'pro' ? 'Manage Pro Billing' : 'Switch to Pro via Portal'}
+                  </>
+                )}
+              </Button>
             )}
-          </Button>
+          </div>
+
+          {/* Card 3: Business (Annual 1-Year) */}
+          <div
+            className={`rounded-xl border p-4 flex flex-col justify-between gap-4 ${
+              plan === 'premium'
+                ? 'border-primary/70 bg-primary/5 shadow-sm'
+                : 'border-border bg-card shadow-sm hover:border-foreground/30 transition-colors'
+            }`}
+          >
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  {PLAN_CATALOG.premium.name}
+                </h3>
+                <span className="rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap">
+                  {plan === 'premium' ? 'Current · Annual' : PLAN_CATALOG.premium.billingLabel}
+                </span>
+              </div>
+              <div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl font-bold text-foreground">{premiumPrice}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {PLAN_CATALOG.premium.periodLabel}
+                  </span>
+                </div>
+                <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
+                  {PLAN_CATALOG.premium.subNote}
+                </p>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                {PLAN_CATALOG.premium.description}
+              </p>
+              <ul className="space-y-1.5 text-[11px] text-muted-foreground">
+                {PLAN_CATALOG.premium.compactFeatures.map((item, idx) => (
+                  <li key={idx} className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span>
+                      {item.emphasis && (
+                        <strong className="font-semibold text-foreground">{item.emphasis}</strong>
+                      )}
+                      {item.suffix}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {plan === 'free' ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => handleCheckout('premium')}
+                disabled={loadingBillingTarget !== null}
+                className="w-full text-xs flex items-center justify-center gap-1.5 h-8.5 rounded-xl font-medium border border-border/80"
+              >
+                {loadingBillingTarget === 'premium' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Connecting...
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-3.5 h-3.5" />
+                    Upgrade to Business
+                  </>
+                )}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant={plan === 'premium' ? 'default' : 'secondary'}
+                onClick={() => handleOpenPortal('portal-premium')}
+                disabled={loadingBillingTarget !== null}
+                className="w-full text-xs flex items-center justify-center gap-1.5 h-8.5 rounded-xl font-medium border border-border/80"
+              >
+                {loadingBillingTarget === 'portal-premium' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Connecting...
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-3.5 h-3.5" />
+                    {plan === 'premium' ? 'Manage Business Billing' : 'Upgrade to Business via Portal'}
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
         </div>
 
         {billingError && (

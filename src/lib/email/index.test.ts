@@ -33,15 +33,27 @@ describe('Email Service', () => {
     expect(result.simulated).toBe(true);
   });
 
-  it('builds and delivers subscription upgrade confirmation email', async () => {
-    const result = await sendSubscriptionSuccessEmail({
+  it('builds and delivers subscription upgrade confirmation email (pro & premium)', async () => {
+    const monthlyResult = await sendSubscriptionSuccessEmail({
       to: 'customer@example.com',
       name: 'Abhishek',
       workspaceName: 'Acme Corp',
+      plan: 'pro',
+      billingInterval: 'monthly',
     });
 
-    expect(result.success).toBe(true);
-    expect(result.simulated).toBe(true);
+    const yearlyResult = await sendSubscriptionSuccessEmail({
+      to: 'customer@example.com',
+      name: 'Abhishek',
+      workspaceName: 'Acme Corp',
+      plan: 'premium',
+      billingInterval: 'yearly',
+    });
+
+    expect(monthlyResult.success).toBe(true);
+    expect(monthlyResult.simulated).toBe(true);
+    expect(yearlyResult.success).toBe(true);
+    expect(yearlyResult.simulated).toBe(true);
   });
 
   it('builds and delivers subscription cancellation reminder email', async () => {

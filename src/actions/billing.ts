@@ -1,22 +1,98 @@
 'use server';
 
 import { verifyWorkspaceOwner } from '@/lib/auth/dal';
+import type { BillingInterval } from '@/lib/constants';
 import { connectDB } from '@/lib/db/mongoose';
 import { getStripe, STRIPE_CONFIG } from '@/lib/stripe/client';
 import { updateWorkspaceSubscription } from '@/lib/db/scoped-queries';
 import { headers } from 'next/headers';
 
+type PaidPlanTarget = 'pro' | 'premium' | BillingInterval;
+
+function resolveCheckoutTarget(target: PaidPlanTarget): {
+  targetPlan: 'pro' | 'premium';
+  interval: BillingInterval;
+  priceId: string;
+} {
+  if (target === 'premium' || target === 'yearly') {
+    return {
+      targetPlan: 'premium',
+      interval: 'yearly',
+      priceId: STRIPE_CONFIG.premiumPriceId,
+    };
+  }
+  return {
+    targetPlan: 'pro',
+    interval: 'monthly',
+    priceId: STRIPE_CONFIG.proPriceId,
+  };
+}
+
+async function createSubscriptionCheckoutSession(
+  stripe: ReturnType<typeof getStripe>,
+  params: {
+    customerId: string;
+    priceId: string;
+    targetPlan: 'pro' | 'premium';
+    interval: BillingInterval;
+    workspaceId: string;
+    workspaceSlug: string;
+    appBaseUrl: string;
+  }
+) {
+  return stripe.checkout.sessions.create({
+    customer: params.customerId,
+    mode: 'subscription',
+    allow_promotion_codes: true,
+    line_items: [
+      {
+        price: params.priceId,
+        quantity: 1,
+      },
+    ],
+    client_reference_id: params.workspaceId,
+    metadata: {
+      workspaceId: params.workspaceId,
+      workspaceSlug: params.workspaceSlug,
+      targetPlan: params.targetPlan,
+      billingInterval: params.interval,
+    },
+    subscription_data: {
+      metadata: {
+        workspaceId: params.workspaceId,
+        workspaceSlug: params.workspaceSlug,
+        targetPlan: params.targetPlan,
+        billingInterval: params.interval,
+      },
+    },
+    success_url: `${params.appBaseUrl}/dashboard/${params.workspaceSlug}/settings?upgrade=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${params.appBaseUrl}/dashboard/${params.workspaceSlug}/settings?upgrade=cancelled`,
+  });
+}
+
 /**
- * Creates a Stripe Checkout Session for upgrading a workspace from Free to Pro.
+ * Creates a Stripe Checkout Session for upgrading a Free workspace to Pro (Monthly) or Premium (Yearly).
  */
 export async function createCheckoutSessionAction(
-  workspaceSlug: string
+  workspaceSlug: string,
+  planOrInterval: PaidPlanTarget = 'pro'
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
+    const { targetPlan, interval, priceId } = resolveCheckoutTarget(planOrInterval);
+
     const { workspace, session } = await verifyWorkspaceOwner(workspaceSlug);
 
-    if (workspace.plan === 'pro') {
+    if (workspace.plan === 'pro' && targetPlan === 'pro') {
       return { success: false, error: 'Your workspace is already on the Pro plan.' };
+    }
+    if (workspace.plan === 'premium') {
+      return { success: false, error: 'Your workspace is already on the Business plan.' };
+    }
+    if (workspace.plan !== 'free') {
+      return {
+        success: false,
+        error: 'You already have an active paid subscription. Use Manage Billing to switch plans.',
+      };
     }
 
     await connectDB();
@@ -26,6 +102,7 @@ export async function createCheckoutSessionAction(
     const host = headersList.get('host') || 'localhost:3000';
     const proto = headersList.get('x-forwarded-proto') || 'http';
     const appBaseUrl = `${proto}://${host}`;
+    const workspaceIdStr = workspace._id.toString();
 
     // 1. Create or retrieve Stripe Customer
     let customerId = workspace.stripeCustomerId;
@@ -34,7 +111,7 @@ export async function createCheckoutSessionAction(
         email: session.user?.email || undefined,
         name: workspace.name,
         metadata: {
-          workspaceId: workspace._id.toString(),
+          workspaceId: workspaceIdStr,
           workspaceSlug: workspace.slug,
           ownerId: workspace.ownerId.toString(),
         },
@@ -53,23 +130,14 @@ export async function createCheckoutSessionAction(
     // 2. Create Stripe Checkout Session
     let checkoutSession;
     try {
-      checkoutSession = await stripe.checkout.sessions.create({
-        customer: customerId,
-        mode: 'subscription',
-        allow_promotion_codes: true,
-        line_items: [
-          {
-            price: STRIPE_CONFIG.proPriceId,
-            quantity: 1,
-          },
-        ],
-        client_reference_id: workspace._id.toString(),
-        metadata: {
-          workspaceId: workspace._id.toString(),
-          workspaceSlug: workspace.slug,
-        },
-        success_url: `${appBaseUrl}/dashboard/${workspace.slug}/settings?upgrade=success&session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${appBaseUrl}/dashboard/${workspace.slug}/settings?upgrade=cancelled`,
+      checkoutSession = await createSubscriptionCheckoutSession(stripe, {
+        customerId,
+        priceId,
+        targetPlan,
+        interval,
+        workspaceId: workspaceIdStr,
+        workspaceSlug: workspace.slug,
+        appBaseUrl,
       });
     } catch (checkoutErr: unknown) {
       const isMissingCustomer =
@@ -83,7 +151,7 @@ export async function createCheckoutSessionAction(
           email: session.user?.email || undefined,
           name: workspace.name,
           metadata: {
-            workspaceId: workspace._id.toString(),
+            workspaceId: workspaceIdStr,
             workspaceSlug: workspace.slug,
             ownerId: workspace.ownerId.toString(),
           },
@@ -97,23 +165,14 @@ export async function createCheckoutSessionAction(
           dailyMessageCap: workspace.dailyMessageCap || 50,
         });
 
-        checkoutSession = await stripe.checkout.sessions.create({
-          customer: customerId,
-          mode: 'subscription',
-          allow_promotion_codes: true,
-          line_items: [
-            {
-              price: STRIPE_CONFIG.proPriceId,
-              quantity: 1,
-            },
-          ],
-          client_reference_id: workspace._id.toString(),
-          metadata: {
-            workspaceId: workspace._id.toString(),
-            workspaceSlug: workspace.slug,
-          },
-          success_url: `${appBaseUrl}/dashboard/${workspace.slug}/settings?upgrade=success&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${appBaseUrl}/dashboard/${workspace.slug}/settings?upgrade=cancelled`,
+        checkoutSession = await createSubscriptionCheckoutSession(stripe, {
+          customerId,
+          priceId,
+          targetPlan,
+          interval,
+          workspaceId: workspaceIdStr,
+          workspaceSlug: workspace.slug,
+          appBaseUrl,
         });
       } else {
         throw checkoutErr;
@@ -154,7 +213,7 @@ export async function createCustomerPortalAction(
     const headersList = await headers();
     const host = headersList.get('host') || 'localhost:3000';
     const proto = headersList.get('x-forwarded-proto') || 'http';
-    const returnUrl = `${proto}://${host}/dashboard/${workspace.slug}/settings`;
+    const returnUrl = `${proto}://${host}/dashboard/${workspace.slug}/settings?portal_return=1`;
 
     const portalSession = await stripe.billingPortal.sessions.create({
       customer: workspace.stripeCustomerId,

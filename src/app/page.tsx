@@ -4,7 +4,6 @@ import { Header } from '@/components/common/header';
 import { MarketingHero } from '@/components/marketing/hero';
 import Link from 'next/link';
 import {
-  Check,
   ShieldCheck,
   Languages,
   Code2,
@@ -18,7 +17,10 @@ import {
   StarterPricingButtonSkeleton,
   ProPricingButton,
   ProPricingButtonSkeleton,
+  PremiumPricingButton,
+  PremiumPricingButtonSkeleton,
 } from '@/components/marketing/pricing-cta';
+import { PricingSection } from '@/components/marketing/pricing-section';
 
 function HeaderSkeleton() {
   return (
@@ -158,119 +160,25 @@ export default function LandingPage() {
         </section>
 
         {/* Pricing Section */}
-        <section id="pricing" className="border-t border-border/80 py-24 sm:py-32">
-          <div className="mx-auto max-w-5xl px-4 sm:px-6">
-            <div className="mb-16 text-center max-w-xl mx-auto">
-              <span className="text-xs font-semibold tracking-wider uppercase text-muted-foreground">
-                Predictable Billing
-              </span>
-              <h2 className="mt-2 text-2xl sm:text-4xl font-bold tracking-tight text-foreground">
-                Simple, transparent pricing
-              </h2>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Start for free with your documentation. Upgrade anytime as your traffic grows.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-3xl mx-auto items-stretch">
-              {/* Free Plan */}
-              <div className="rounded-2xl border border-border/80 bg-card p-8 flex flex-col justify-between shadow-xs hover:border-border transition-colors">
-                <div>
-                  <h3 className="text-base font-semibold text-foreground">Starter</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">For small websites, testing, and prototypes.</p>
-                  
-                  <div className="mt-6 flex items-baseline gap-1">
-                    <span className="text-4xl font-bold tracking-tight">₹0</span>
-                    <span className="text-xs text-muted-foreground font-medium">/ month</span>
-                  </div>
-
-                  <ul className="mt-8 space-y-3.5 text-xs text-muted-foreground">
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span><strong>50 AI answers</strong> every month</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>Up to 5 source documents (PDF, TXT, MD)</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>5MB maximum file size</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>English, Hindi & Marathi processing</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>Standard web chat widget</span>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="mt-10">
-                  <Suspense fallback={<StarterPricingButtonSkeleton />}>
-                    <StarterPricingButton />
-                  </Suspense>
-                </div>
-              </div>
-
-              {/* Pro Plan */}
-              <div className="relative rounded-2xl border-2 border-primary/90 bg-card p-8 flex flex-col justify-between shadow-xl shadow-primary/5">
-                <div className="absolute -top-3 right-6 rounded-full bg-primary px-3 py-0.5 text-[10px] font-semibold tracking-wide text-primary-foreground uppercase shadow-xs">
-                  Most Popular
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-base font-semibold text-foreground">Pro</h3>
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">For businesses delivering 24/7 customer support.</p>
-                  
-                  <div className="mt-6 flex items-baseline gap-1">
-                    <span className="text-4xl font-bold tracking-tight">
-                      {process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE || '₹999'}
-                    </span>
-                    <span className="text-xs text-muted-foreground font-medium">/ month</span>
-                  </div>
-
-                  <ul className="mt-8 space-y-3.5 text-xs text-muted-foreground">
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span className="text-foreground font-medium"><strong>1,000 AI answers</strong> every month</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span><strong>500 questions/day</strong> burst protection</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>Up to 50 knowledge documents (20MB each)</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>Strict origin domain security locking</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>Priority semantic search & instant re-indexing</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                      <span>Cancel anytime (retains access through period end)</span>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="mt-10">
-                  <Suspense fallback={<ProPricingButtonSkeleton />}>
-                    <ProPricingButton />
-                  </Suspense>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+        <PricingSection
+          monthlyPrice={process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE || '₹999'}
+          premiumPrice={process.env.NEXT_PUBLIC_STRIPE_BUSINESS_PRICE || '₹8,999'}
+          starterCta={
+            <Suspense fallback={<StarterPricingButtonSkeleton />}>
+              <StarterPricingButton />
+            </Suspense>
+          }
+          proCta={
+            <Suspense fallback={<ProPricingButtonSkeleton />}>
+              <ProPricingButton />
+            </Suspense>
+          }
+          premiumCta={
+            <Suspense fallback={<PremiumPricingButtonSkeleton />}>
+              <PremiumPricingButton />
+            </Suspense>
+          }
+        />
 
         {/* Frequently Asked Questions */}
         <section className="border-t border-border/80 py-20 bg-muted/10">
@@ -311,7 +219,7 @@ export default function LandingPage() {
                   What happens when I cancel my Pro plan?
                 </h3>
                 <p className="mt-2 text-xs text-muted-foreground leading-relaxed">
-                  Auto-renewal is cancelled immediately with zero future charges. You keep full 100% Pro access until the end of your prepaid 30-day billing period.
+                  Auto-renewal is cancelled immediately with zero future charges. You keep full 100% Pro access until the end of your current monthly or annual billing period.
                 </p>
               </div>
 

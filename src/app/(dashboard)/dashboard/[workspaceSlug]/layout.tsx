@@ -21,6 +21,11 @@ export default async function WorkspaceDashboardLayout({
         name: workspace.name,
         slug: workspace.slug,
         plan: workspace.plan,
+        billingInterval: workspace.billingInterval ?? null,
+        scheduledPlan: workspace.scheduledPlan ?? null,
+        scheduledChangeAt: workspace.scheduledChangeAt
+          ? new Date(workspace.scheduledChangeAt).toISOString()
+          : null,
         monthlyMessageCount: workspace.monthlyMessageCount,
         messageLimit: workspace.messageLimit,
       }}

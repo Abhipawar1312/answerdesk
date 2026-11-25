@@ -6,6 +6,7 @@ import {
   countRecentWorkspaceTestMessages,
   countWorkspaceDocuments,
 } from '@/lib/db/scoped-queries';
+import { PLAN_LIMITS, TEST_CHAT_LIMITS } from '@/lib/constants';
 import { TestChatClient } from './test-chat-client';
 
 export default function TestChatPage({
@@ -33,12 +34,16 @@ async function TestChatData({
 
   const recentHourlyCount = await countRecentWorkspaceTestMessages(workspace._id, 3600 * 1000);
   const activeDocCount = await countWorkspaceDocuments(workspace._id);
+  const hourlyLimit =
+    PLAN_LIMITS[workspace.plan]?.testMessagesPerHour ??
+    TEST_CHAT_LIMITS.maxMessagesPerHourPerWorkspace;
 
   return (
     <TestChatClient
       workspaceSlug={workspace.slug}
       workspaceName={workspace.name}
       initialHourlyCount={recentHourlyCount}
+      hourlyLimit={hourlyLimit}
       hasActiveDocs={activeDocCount > 0}
     />
   );

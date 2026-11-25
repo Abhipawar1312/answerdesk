@@ -83,11 +83,20 @@ describe('File Extractor Service (In-Memory)', () => {
       ).rejects.toThrow(/exceeds maximum size of 5MB/);
     });
 
-    it('allows files within Pro plan limit (e.g. 15MB on Pro)', async () => {
+    it('allows files within Pro and Premium plan limits', async () => {
       // 1MB buffer on Pro plan
       const validProBuffer = Buffer.from('Valid content for pro plan with enough characters.', 'utf8');
       const res = await extractTextFromBuffer(validProBuffer, 'pro.txt', 'text/plain', 'pro');
       expect(res.text).toContain('Valid content');
+
+      // 22MB buffer exceeds Pro (20MB) but fits Premium (25MB)
+      const largePremiumBuffer = Buffer.alloc(22 * 1024 * 1024, 'a');
+      await expect(
+        extractTextFromBuffer(largePremiumBuffer, 'big.txt', 'text/plain', 'pro')
+      ).rejects.toThrow(/exceeds maximum size of 20MB/);
+
+      const premiumRes = await extractTextFromBuffer(largePremiumBuffer, 'premium.txt', 'text/plain', 'premium');
+      expect(premiumRes.text.length).toBeGreaterThan(0);
     });
   });
 

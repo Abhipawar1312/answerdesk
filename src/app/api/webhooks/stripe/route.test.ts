@@ -11,6 +11,7 @@ vi.mock('@/lib/stripe/client', () => ({
   STRIPE_CONFIG: {
     webhookSecret: 'whsec_test_secret_123',
     proPriceId: 'price_test_pro',
+    premiumPriceId: 'price_test_premium_yearly',
   },
   getStripe: () => ({
     webhooks: {
@@ -59,6 +60,9 @@ describe('Stripe Webhook Handler (/api/webhooks/stripe)', () => {
       {
         $set: {
           plan: 'free',
+          billingInterval: null,
+          scheduledPlan: null,
+          scheduledChangeAt: null,
           stripeCustomerId: undefined,
           stripeSubscriptionId: undefined,
           messageLimit: 100,
@@ -109,10 +113,185 @@ describe('Stripe Webhook Handler (/api/webhooks/stripe)', () => {
 
     const updatedWs = await Workspace.findById(workspaceId);
     expect(updatedWs?.plan).toBe('pro');
+    expect(updatedWs?.billingInterval).toBe('monthly');
     expect(updatedWs?.messageLimit).toBe(2500);
     expect(updatedWs?.dailyMessageCap).toBe(500);
     expect(updatedWs?.stripeCustomerId).toBe('cus_stripe_abc');
     expect(updatedWs?.stripeSubscriptionId).toBe('sub_stripe_xyz');
+  });
+
+  it('handles checkout.session.completed for a Premium annual subscription', async () => {
+    const fakeEvent = {
+      id: 'evt_yearly_1',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_yearly_success',
+          client_reference_id: workspaceId.toString(),
+          customer: 'cus_stripe_yearly',
+          subscription: 'sub_stripe_yearly',
+          metadata: {
+            workspaceId: workspaceId.toString(),
+            targetPlan: 'premium',
+            billingInterval: 'yearly',
+          },
+        },
+      },
+    };
+
+    mockConstructEvent.mockReturnValueOnce(fakeEvent);
+
+    const req = new Request('http://localhost/api/webhooks/stripe', {
+      method: 'POST',
+      headers: {
+        'stripe-signature': 'sig_test_valid',
+      },
+      body: JSON.stringify(fakeEvent),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+
+    const updatedWs = await Workspace.findById(workspaceId);
+    expect(updatedWs?.plan).toBe('premium');
+    expect(updatedWs?.billingInterval).toBe('yearly');
+    expect(updatedWs?.messageLimit).toBe(5000);
+    expect(updatedWs?.dailyMessageCap).toBe(1000);
+    expect(updatedWs?.stripeSubscriptionId).toBe('sub_stripe_yearly');
+  });
+
+  it('upgrades to Premium tier when subscription switches to annual in customer.subscription.updated', async () => {
+    await Workspace.updateOne(
+      { _id: workspaceId },
+      {
+        $set: {
+          plan: 'pro',
+          billingInterval: 'monthly',
+          stripeCustomerId: 'cus_switch_1',
+          stripeSubscriptionId: 'sub_switch_1',
+          messageLimit: 2500,
+        },
+      }
+    );
+
+    const fakeEvent = {
+      id: 'evt_switch_yearly',
+      type: 'customer.subscription.updated',
+      data: {
+        object: {
+          id: 'sub_switch_1',
+          customer: 'cus_switch_1',
+          status: 'active',
+          items: {
+            data: [
+              {
+                price: {
+                  id: 'price_test_premium_yearly',
+                  recurring: { interval: 'year' },
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    mockConstructEvent.mockReturnValueOnce(fakeEvent);
+
+    const req = new Request('http://localhost/api/webhooks/stripe', {
+      method: 'POST',
+      headers: {
+        'stripe-signature': 'sig_test_valid',
+      },
+      body: JSON.stringify(fakeEvent),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+
+    const switchedWs = await Workspace.findById(workspaceId);
+    expect(switchedWs?.plan).toBe('premium');
+    expect(switchedWs?.billingInterval).toBe('yearly');
+    expect(switchedWs?.messageLimit).toBe(5000);
+    expect(switchedWs?.dailyMessageCap).toBe(1000);
+  });
+
+  it('stores scheduledPlan when customer.subscription.updated includes a future SubscriptionSchedule downgrade', async () => {
+    const startSec = Math.floor(new Date('2026-11-25T00:00:00Z').getTime() / 1000);
+    const endSec = Math.floor(new Date('2027-11-25T00:00:00Z').getTime() / 1000);
+
+    await Workspace.updateOne(
+      { _id: workspaceId },
+      {
+        $set: {
+          plan: 'premium',
+          billingInterval: 'yearly',
+          stripeCustomerId: 'cus_sched_1',
+          stripeSubscriptionId: 'sub_sched_target',
+          messageLimit: 5000,
+          dailyMessageCap: 1000,
+        },
+      }
+    );
+
+    const fakeEvent = {
+      id: 'evt_sched_downgrade',
+      type: 'customer.subscription.updated',
+      data: {
+        object: {
+          id: 'sub_sched_target',
+          customer: 'cus_sched_1',
+          status: 'active',
+          cancel_at_period_end: false,
+          cancel_at: null,
+          items: {
+            data: [
+              {
+                price: {
+                  id: 'price_test_premium_yearly',
+                  recurring: { interval: 'year' },
+                },
+              },
+            ],
+          },
+          schedule: {
+            id: 'sub_sched_obj',
+            status: 'active',
+            current_phase: { start_date: startSec, end_date: endSec },
+            phases: [
+              {
+                start_date: startSec,
+                end_date: endSec,
+                items: [{ price: 'price_test_premium_yearly' }],
+              },
+              {
+                start_date: endSec,
+                end_date: endSec + 30 * 86400,
+                items: [{ price: 'price_test_pro' }],
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    mockConstructEvent.mockReturnValueOnce(fakeEvent);
+
+    const req = new Request('http://localhost/api/webhooks/stripe', {
+      method: 'POST',
+      headers: {
+        'stripe-signature': 'sig_test_valid',
+      },
+      body: JSON.stringify(fakeEvent),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+
+    const ws = await Workspace.findById(workspaceId);
+    expect(ws?.plan).toBe('premium');
+    expect(ws?.scheduledPlan).toBe('pro');
+    expect(ws?.scheduledChangeAt).toEqual(new Date(endSec * 1000));
   });
 
   it('handles customer.subscription.deleted and downgrades workspace to Free plan', async () => {
@@ -154,6 +333,7 @@ describe('Stripe Webhook Handler (/api/webhooks/stripe)', () => {
 
     const downgradedWs = await Workspace.findById(workspaceId);
     expect(downgradedWs?.plan).toBe('free');
+    expect(downgradedWs?.billingInterval).toBeNull();
     expect(downgradedWs?.messageLimit).toBe(100);
     expect(downgradedWs?.stripeSubscriptionId).toBeNull();
   });

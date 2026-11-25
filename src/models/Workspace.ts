@@ -1,12 +1,15 @@
 import { Schema, model, models, Model, Types } from 'mongoose';
-import { PLAN_LIMITS } from '@/lib/constants';
+import { BillingInterval, PLAN_LIMITS, WorkspacePlan } from '@/lib/constants';
 
 export interface IWorkspace {
   _id: Types.ObjectId;
   name: string;
   slug: string;
   ownerId: Types.ObjectId;
-  plan: 'free' | 'pro';
+  plan: WorkspacePlan;
+  billingInterval?: BillingInterval | null;
+  scheduledPlan?: WorkspacePlan | null;
+  scheduledChangeAt?: Date | null;
   stripeCustomerId?: string;
   stripeSubscriptionId?: string;
   monthlyMessageCount: number;
@@ -30,7 +33,10 @@ const WorkspaceSchema = new Schema<IWorkspace>(
     // Note: unique: true enforces maxWorkspaces = 1 at the database layer (preventing race conditions).
     // If multi-workspace support is introduced in future plans, this unique index must be dropped.
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
-    plan: { type: String, enum: ['free', 'pro'], default: 'free' },
+    plan: { type: String, enum: ['free', 'pro', 'premium'], default: 'free' },
+    billingInterval: { type: String, enum: ['monthly', 'yearly'], default: null },
+    scheduledPlan: { type: String, enum: ['free', 'pro', 'premium'], default: null },
+    scheduledChangeAt: { type: Date, default: null },
     stripeCustomerId: { type: String },
     stripeSubscriptionId: { type: String },
     monthlyMessageCount: { type: Number, default: 0 },

@@ -8,6 +8,13 @@ import {
   getWorkspaceByStripeSubscriptionId,
 } from '@/lib/db/scoped-queries';
 import { PLAN_LIMITS } from '@/lib/constants';
+import {
+  extractScheduledSubscriptionChange,
+  parseBillingInterval,
+  parsePaidPlan,
+  resolvePaidTierDetails,
+  resolveSubscriptionTier,
+} from '@/lib/stripe/subscription';
 import { ProcessedStripeEvent } from '@/models/ProcessedStripeEvent';
 import { sendSubscriptionSuccessEmail, sendSubscriptionCancelledEmail } from '@/lib/email';
 
@@ -79,12 +86,39 @@ export async function POST(req: Request) {
               ? session.subscription
               : session.subscription?.id;
 
+          let metaPlan = parsePaidPlan(session.metadata?.targetPlan);
+          let metaInterval = parseBillingInterval(session.metadata?.billingInterval);
+
+          if (
+            !metaPlan &&
+            !metaInterval &&
+            subscriptionId &&
+            typeof stripe.subscriptions?.retrieve === 'function'
+          ) {
+            try {
+              const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+              const subTier = resolveSubscriptionTier(subscription);
+              metaPlan = subTier.plan;
+              metaInterval = subTier.billingInterval;
+            } catch (subErr) {
+              console.warn('[Stripe Subscription Retrieve Warning]:', subErr);
+            }
+          }
+
+          const resolvedTier = resolvePaidTierDetails({
+            plan: metaPlan,
+            interval: metaInterval,
+          });
+
           await updateWorkspaceSubscription(workspaceId, {
-            plan: 'pro',
+            plan: resolvedTier.plan,
+            billingInterval: resolvedTier.billingInterval,
+            scheduledPlan: null,
+            scheduledChangeAt: null,
             stripeCustomerId: customerId || undefined,
             stripeSubscriptionId: subscriptionId || null,
-            messageLimit: PLAN_LIMITS.pro.monthlyMessages,
-            dailyMessageCap: 500,
+            messageLimit: resolvedTier.messageLimit,
+            dailyMessageCap: resolvedTier.dailyMessageCap,
           });
 
           // Send confirmation email asynchronously without blocking webhook return
@@ -94,6 +128,8 @@ export async function POST(req: Request) {
               to: customerEmail,
               name: session.customer_details?.name || undefined,
               workspaceName: session.metadata?.workspaceSlug || 'Workspace',
+              plan: resolvedTier.plan,
+              billingInterval: resolvedTier.billingInterval,
             }).catch((emailErr) => {
               console.warn('[Subscription Success Email Non-blocking Error]:', emailErr);
             });
@@ -117,11 +153,26 @@ export async function POST(req: Request) {
         if (workspace) {
           const isActive = subscription.status === 'active' || subscription.status === 'trialing';
           if (isActive) {
+            const existingPaidPlan: 'pro' | 'premium' =
+              workspace.plan === 'premium' ? 'premium' : 'pro';
+            const resolvedTier = resolveSubscriptionTier(
+              subscription,
+              existingPaidPlan,
+              workspace.billingInterval || (existingPaidPlan === 'premium' ? 'yearly' : 'monthly')
+            );
+            const scheduled = await extractScheduledSubscriptionChange(
+              subscription,
+              stripe,
+              resolvedTier.plan
+            );
             await updateWorkspaceSubscription(workspace._id, {
-              plan: 'pro',
+              plan: resolvedTier.plan,
+              billingInterval: resolvedTier.billingInterval,
+              scheduledPlan: scheduled.scheduledPlan,
+              scheduledChangeAt: scheduled.scheduledChangeAt,
               stripeSubscriptionId: subId,
-              messageLimit: PLAN_LIMITS.pro.monthlyMessages,
-              dailyMessageCap: 500,
+              messageLimit: resolvedTier.messageLimit,
+              dailyMessageCap: resolvedTier.dailyMessageCap,
             });
 
             // If subscription is scheduled to cancel at period end, notify customer
@@ -155,6 +206,9 @@ export async function POST(req: Request) {
             // Subscription canceled, past_due, or unpaid
             await updateWorkspaceSubscription(workspace._id, {
               plan: 'free',
+              billingInterval: null,
+              scheduledPlan: null,
+              scheduledChangeAt: null,
               stripeSubscriptionId: null,
               messageLimit: PLAN_LIMITS.free.monthlyMessages,
               dailyMessageCap: 50,
@@ -179,6 +233,9 @@ export async function POST(req: Request) {
         if (workspace) {
           await updateWorkspaceSubscription(workspace._id, {
             plan: 'free',
+            billingInterval: null,
+            scheduledPlan: null,
+            scheduledChangeAt: null,
             stripeSubscriptionId: null,
             messageLimit: PLAN_LIMITS.free.monthlyMessages,
             dailyMessageCap: 50,

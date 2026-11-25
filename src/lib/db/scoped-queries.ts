@@ -8,10 +8,13 @@ import { IngestAttempt } from '@/models/IngestAttempt';
 import { GlobalChatUsage } from '@/models/GlobalChatUsage';
 import { toObjectId, isValidObjectId } from '@/lib/db/plugins/enforceWorkspaceScoping';
 import {
+  BillingInterval,
   EMBEDDING_CONFIG,
   INGESTION_LIMITS,
+  PLAN_LIMITS,
   RETRIEVAL_CONFIG,
   TEST_CHAT_LIMITS,
+  WorkspacePlan,
 } from '@/lib/constants';
 import { normalizeOrigin } from '@/lib/origins';
 import { detectGreetingOrThanks } from '@/lib/greetings';
@@ -805,7 +808,7 @@ export interface PublicWorkspace {
   messageLimit: number;
   monthlyMessageCount: number;
   hideCitationsInWidget?: boolean;
-  plan: 'free' | 'pro';
+  plan: WorkspacePlan;
 }
 
 /**
@@ -901,7 +904,7 @@ export async function checkWorkspaceMessageQuota(
     return { allowed: false, monthlyMessageCount: 0, messageLimit: 0 };
   }
 
-  const effectiveDailyCap = ws.dailyMessageCap ?? (ws.plan === 'pro' ? 500 : 50);
+  const effectiveDailyCap = ws.dailyMessageCap ?? PLAN_LIMITS[ws.plan]?.dailyMessages ?? 50;
   const monthlyCount = ws.monthlyMessageCount ?? 0;
   const messageLimit = ws.messageLimit ?? 100;
   const dailyCount = ws.dailyMessageCount ?? 0;
@@ -968,7 +971,7 @@ export async function incrementWorkspaceMessageCount(
     return { success: false, monthlyMessageCount: 0, messageLimit: 0 };
   }
 
-  const effectiveDailyCap = ws.dailyMessageCap ?? (ws.plan === 'pro' ? 500 : 50);
+  const effectiveDailyCap = ws.dailyMessageCap ?? PLAN_LIMITS[ws.plan]?.dailyMessages ?? 50;
 
   // 3. Atomic increment enforcing both monthly limit and daily cap
   const updated = await Workspace.findOneAndUpdate(
@@ -1064,7 +1067,10 @@ export async function updateWorkspaceDisplaySettings(
 export async function updateWorkspaceSubscription(
   workspaceId: string | Types.ObjectId,
   data: {
-    plan: 'free' | 'pro';
+    plan: WorkspacePlan;
+    billingInterval?: BillingInterval | null;
+    scheduledPlan?: WorkspacePlan | null;
+    scheduledChangeAt?: Date | null;
     stripeCustomerId?: string;
     stripeSubscriptionId?: string | null;
     messageLimit: number;
@@ -1078,6 +1084,15 @@ export async function updateWorkspaceSubscription(
     dailyMessageCap: data.dailyMessageCap,
   };
 
+  if (data.billingInterval !== undefined) {
+    updateData.billingInterval = data.billingInterval;
+  }
+  if (data.scheduledPlan !== undefined) {
+    updateData.scheduledPlan = data.scheduledPlan;
+  }
+  if (data.scheduledChangeAt !== undefined) {
+    updateData.scheduledChangeAt = data.scheduledChangeAt;
+  }
   if (data.stripeCustomerId) {
     updateData.stripeCustomerId = data.stripeCustomerId;
   }

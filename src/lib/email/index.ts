@@ -1,4 +1,5 @@
 import { Resend } from 'resend';
+import { BillingInterval, PLAN_LIMITS, WorkspacePlan } from '@/lib/constants';
 import { env } from '@/lib/env';
 
 interface SendEmailParams {
@@ -151,29 +152,44 @@ export async function sendSubscriptionSuccessEmail({
   to,
   name,
   workspaceName,
+  plan = 'pro',
+  billingInterval = 'monthly',
   appUrl,
 }: {
   to: string;
   name?: string;
   workspaceName: string;
+  plan?: WorkspacePlan;
+  billingInterval?: BillingInterval;
   appUrl?: string;
 }) {
   const recipientName = name ? name.split(' ')[0] : 'there';
   const url = appUrl || process.env.NEXT_PUBLIC_APP_URL || 'https://answerdesk-ai.vercel.app';
   const billingUrl = `${url}/dashboard`;
+  const isPremium = plan === 'premium' || billingInterval === 'yearly';
+  const monthlyPrice = env.NEXT_PUBLIC_STRIPE_PRO_PRICE || process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE || '₹999';
+  const premiumPrice =
+    env.NEXT_PUBLIC_STRIPE_BUSINESS_PRICE ||
+    process.env.NEXT_PUBLIC_STRIPE_BUSINESS_PRICE ||
+    '₹8,999';
+  const tierName = isPremium ? 'Business' : 'Pro';
+  const limits = isPremium ? PLAN_LIMITS.premium : PLAN_LIMITS.pro;
+  const planSummary = isPremium
+    ? `<strong>Business Plan (Annual)</strong> (${premiumPrice}/year)`
+    : `<strong>Pro Plan (Monthly)</strong> (${monthlyPrice}/month)`;
 
   const html = wrapEmailTemplate(
-    "You're on AnswerDesk Pro!",
+    `You're on AnswerDesk ${tierName}!`,
     `
-      <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 700; color: #09090b;">🎉 You're officially on AnswerDesk Pro!</h1>
-      <p style="margin: 0 0 18px 0;">Hi ${recipientName}, thank you for your purchase. Your workspace <strong>${workspaceName}</strong> has been upgraded to the <strong>Pro Plan</strong> (₹999/month).</p>
+      <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 700; color: #09090b;">🎉 You're officially on AnswerDesk ${tierName}!</h1>
+      <p style="margin: 0 0 18px 0;">Hi ${recipientName}, thank you for your purchase. Your workspace <strong>${workspaceName}</strong> has been upgraded to the ${planSummary}.</p>
       
       <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 18px 20px; margin: 24px 0;">
-        <p style="margin: 0 0 12px 0; font-weight: 600; color: #166534;">Your Pro Plan Includes:</p>
+        <p style="margin: 0 0 12px 0; font-weight: 600; color: #166534;">Your ${tierName} Plan Includes:</p>
         <ul style="margin: 0; padding-left: 20px; color: #14532d; font-size: 14px; line-height: 1.8;">
-          <li><strong>1,000 AI answers</strong> every month</li>
-          <li><strong>500 questions/day</strong> burst protection</li>
-          <li><strong>Priority semantic search</strong> with instant indexing</li>
+          <li><strong>${limits.monthlyMessages.toLocaleString('en-IN')} AI answers</strong> every month</li>
+          <li><strong>${limits.dailyMessages.toLocaleString('en-IN')} questions/day</strong> burst protection</li>
+          <li>Up to <strong>${limits.maxDocuments} knowledge documents</strong> (${limits.maxFileSizeMB}MB each)</li>
           <li>Full support for English, Hindi, and Marathi queries</li>
         </ul>
       </div>
@@ -192,9 +208,9 @@ export async function sendSubscriptionSuccessEmail({
 
   return sendEmail({
     to,
-    subject: `Receipt & Confirmation: ${workspaceName} is now on AnswerDesk Pro 🎉`,
+    subject: `Receipt & Confirmation: ${workspaceName} is now on AnswerDesk ${tierName} 🎉`,
     html,
-    text: `Hi ${recipientName}, your workspace "${workspaceName}" has been successfully upgraded to AnswerDesk Pro! Manage your subscription at: ${billingUrl}`,
+    text: `Hi ${recipientName}, your workspace "${workspaceName}" has been successfully upgraded to AnswerDesk ${tierName}! Manage your subscription at: ${billingUrl}`,
   });
 }
 

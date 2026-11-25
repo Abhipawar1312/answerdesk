@@ -20,6 +20,9 @@ export async function GET(
       monthlyMessageCount: ws.monthlyMessageCount ?? 0,
       messageLimit: ws.messageLimit ?? 100,
       plan: ws.plan ?? 'free',
+      billingInterval: ws.billingInterval ?? null,
+      scheduledPlan: ws.scheduledPlan ?? null,
+      scheduledChangeAt: ws.scheduledChangeAt ? new Date(ws.scheduledChangeAt).toISOString() : null,
     },
     {
       headers: {

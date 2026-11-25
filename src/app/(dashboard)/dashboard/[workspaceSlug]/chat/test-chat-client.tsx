@@ -29,11 +29,13 @@ export function TestChatClient({
   workspaceSlug,
   workspaceName,
   initialHourlyCount,
+  hourlyLimit = 20,
   hasActiveDocs,
 }: {
   workspaceSlug: string;
   workspaceName: string;
   initialHourlyCount: number;
+  hourlyLimit?: number;
   hasActiveDocs: boolean;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -69,8 +71,10 @@ export function TestChatClient({
     const trimmed = promptToSend.trim();
     if (!trimmed || isLoading) return;
 
-    if (hourlyCount >= 20) {
-      setErrorMessage('You have reached the test limit of 20 messages per hour. Please wait for the window to reset.');
+    if (hourlyCount >= hourlyLimit) {
+      setErrorMessage(
+        `You have reached the test limit of ${hourlyLimit} messages per hour. Please wait for the window to reset.`
+      );
       return;
     }
 
@@ -239,7 +243,7 @@ export function TestChatClient({
                 AI Test Playground
               </h1>
               <span className="font-mono text-[11px] px-2.5 py-0.5 rounded-full border border-border/80 bg-muted/40 text-muted-foreground shrink-0">
-                {hourlyCount} / 20 messages this hour
+                {hourlyCount} / {hourlyLimit} messages this hour
               </span>
             </div>
             <p className="text-xs text-muted-foreground mt-1.5 ml-10">

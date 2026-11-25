@@ -3,6 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import type { BillingInterval, WorkspacePlan } from '@/lib/constants';
 import { ThemeToggle } from '@/components/common/theme-toggle';
 import { signOutAction } from '@/actions/auth';
 import {
@@ -23,6 +24,9 @@ interface DashboardShellProps {
     name: string;
     slug: string;
     plan: string;
+    billingInterval?: BillingInterval | null;
+    scheduledPlan?: WorkspacePlan | null;
+    scheduledChangeAt?: string | null;
     monthlyMessageCount: number;
     messageLimit: number;
   };
@@ -37,6 +41,9 @@ export interface WorkspaceUsageContextValue {
   monthlyMessageCount: number;
   messageLimit: number;
   plan: string;
+  billingInterval?: BillingInterval | null;
+  scheduledPlan?: WorkspacePlan | null;
+  scheduledChangeAt?: string | null;
   refreshUsage: () => Promise<void>;
 }
 
@@ -60,6 +67,9 @@ export function DashboardShell({
     monthlyMessageCount: workspace.monthlyMessageCount,
     messageLimit: workspace.messageLimit,
     plan: workspace.plan,
+    billingInterval: workspace.billingInterval ?? null,
+    scheduledPlan: workspace.scheduledPlan ?? null,
+    scheduledChangeAt: workspace.scheduledChangeAt ?? null,
   });
 
   // Adjust state during render when props change (standard React pattern)
@@ -67,21 +77,33 @@ export function DashboardShell({
     monthlyMessageCount: workspace.monthlyMessageCount,
     messageLimit: workspace.messageLimit,
     plan: workspace.plan,
+    billingInterval: workspace.billingInterval ?? null,
+    scheduledPlan: workspace.scheduledPlan ?? null,
+    scheduledChangeAt: workspace.scheduledChangeAt ?? null,
   });
   if (
     prevUsageProps.monthlyMessageCount !== workspace.monthlyMessageCount ||
     prevUsageProps.messageLimit !== workspace.messageLimit ||
-    prevUsageProps.plan !== workspace.plan
+    prevUsageProps.plan !== workspace.plan ||
+    prevUsageProps.billingInterval !== (workspace.billingInterval ?? null) ||
+    prevUsageProps.scheduledPlan !== (workspace.scheduledPlan ?? null) ||
+    prevUsageProps.scheduledChangeAt !== (workspace.scheduledChangeAt ?? null)
   ) {
     setPrevUsageProps({
       monthlyMessageCount: workspace.monthlyMessageCount,
       messageLimit: workspace.messageLimit,
       plan: workspace.plan,
+      billingInterval: workspace.billingInterval ?? null,
+      scheduledPlan: workspace.scheduledPlan ?? null,
+      scheduledChangeAt: workspace.scheduledChangeAt ?? null,
     });
     setLiveUsage({
       monthlyMessageCount: workspace.monthlyMessageCount,
       messageLimit: workspace.messageLimit,
       plan: workspace.plan,
+      billingInterval: workspace.billingInterval ?? null,
+      scheduledPlan: workspace.scheduledPlan ?? null,
+      scheduledChangeAt: workspace.scheduledChangeAt ?? null,
     });
   }
 
@@ -97,6 +119,9 @@ export function DashboardShell({
           monthlyMessageCount: data.monthlyMessageCount,
           messageLimit: data.messageLimit,
           plan: data.plan,
+          billingInterval: data.billingInterval ?? null,
+          scheduledPlan: data.scheduledPlan ?? null,
+          scheduledChangeAt: data.scheduledChangeAt ?? null,
         });
       }
     } catch {
@@ -118,6 +143,9 @@ export function DashboardShell({
             monthlyMessageCount: data.monthlyMessageCount,
             messageLimit: data.messageLimit,
             plan: data.plan,
+            billingInterval: data.billingInterval ?? null,
+            scheduledPlan: data.scheduledPlan ?? null,
+            scheduledChangeAt: data.scheduledChangeAt ?? null,
           });
         }
       } catch {
@@ -142,9 +170,20 @@ export function DashboardShell({
       monthlyMessageCount: liveUsage.monthlyMessageCount,
       messageLimit: liveUsage.messageLimit,
       plan: liveUsage.plan,
+      billingInterval: liveUsage.billingInterval,
+      scheduledPlan: liveUsage.scheduledPlan,
+      scheduledChangeAt: liveUsage.scheduledChangeAt,
       refreshUsage,
     }),
-    [liveUsage.monthlyMessageCount, liveUsage.messageLimit, liveUsage.plan, refreshUsage]
+    [
+      liveUsage.monthlyMessageCount,
+      liveUsage.messageLimit,
+      liveUsage.plan,
+      liveUsage.billingInterval,
+      liveUsage.scheduledPlan,
+      liveUsage.scheduledChangeAt,
+      refreshUsage,
+    ]
   );
 
   // Lock background scroll when mobile drawer is open
@@ -303,11 +342,11 @@ export function DashboardShell({
                 </div>
               </div>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-mono font-medium uppercase tracking-wider ${
-                workspace.plan === 'pro'
+                workspace.plan !== 'free'
                   ? 'bg-primary/10 text-primary border border-primary/20'
                   : 'bg-muted text-muted-foreground border border-border'
               }`}>
-                {workspace.plan}
+                {workspace.plan === 'premium' ? 'business' : workspace.plan}
               </span>
             </div>
 

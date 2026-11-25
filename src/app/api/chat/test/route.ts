@@ -14,7 +14,7 @@ import {
 } from '@/lib/db/scoped-queries';
 import { embedQuery, googleAI, classifyAIError } from '@/services/embedding-service';
 import { buildChatPrompt, detectSystemPromptLeak } from '@/services/prompt-builder';
-import { CHAT_CONFIG, TEST_CHAT_LIMITS } from '@/lib/constants';
+import { CHAT_CONFIG, PLAN_LIMITS, TEST_CHAT_LIMITS } from '@/lib/constants';
 import { detectGreetingOrThanks } from '@/lib/greetings';
 import { resolveUsedCitations, cleanAnswerText } from '@/services/citation-resolver';
 
@@ -50,12 +50,15 @@ export async function POST(req: Request) {
     const { workspace, session } = authResult;
     await connectDB();
 
-    // 2. Owner Test Chat Limits: 20 test messages per hour per workspace
+    // 2. Owner Test Chat Limits: 20/hr (Free/Pro) or 50/hr (Premium)
+    const hourlyTestLimit =
+      PLAN_LIMITS[workspace.plan]?.testMessagesPerHour ??
+      TEST_CHAT_LIMITS.maxMessagesPerHourPerWorkspace;
     const hourlyTestCount = await countRecentWorkspaceTestMessages(workspace._id, 3600 * 1000);
-    if (hourlyTestCount >= TEST_CHAT_LIMITS.maxMessagesPerHourPerWorkspace) {
+    if (hourlyTestCount >= hourlyTestLimit) {
       return NextResponse.json(
         {
-          error: `You have reached the test chat limit of ${TEST_CHAT_LIMITS.maxMessagesPerHourPerWorkspace} messages per hour for this workspace. Please try again later.`,
+          error: `You have reached the test chat limit of ${hourlyTestLimit} messages per hour for this workspace. Please try again later.`,
         },
         { status: 429 }
       );

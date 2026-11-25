@@ -1,5 +1,5 @@
 import { PDFParse } from 'pdf-parse';
-import { PLAN_LIMITS } from '@/lib/constants';
+import { PLAN_LIMITS, WorkspacePlan } from '@/lib/constants';
 
 export type SupportedFileType = 'txt' | 'md' | 'pdf';
 
@@ -113,7 +113,7 @@ export async function extractTextFromBuffer(
   buffer: Buffer | Uint8Array,
   fileName: string,
   mimeType?: string,
-  plan: 'free' | 'pro' = 'free'
+  plan: WorkspacePlan = 'free'
 ): Promise<ExtractedDocument> {
   const byteLength = buffer.length;
 
