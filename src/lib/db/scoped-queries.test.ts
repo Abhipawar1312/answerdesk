@@ -509,6 +509,63 @@ describe('Scoped Queries - Retrieval & Conversation Repository', () => {
       list = await listWorkspaceUnansweredQuestions(unansWsId);
       expect(list).toHaveLength(0);
     });
+
+    it('deduplicates paired user+assistant flags, recovers assistant-only unanswered turns, and dismisses the whole pair', async () => {
+      const pairWsId = new mongoose.Types.ObjectId();
+      const conv = await createWorkspaceConversation(pairWsId, {
+        visitorId: 'visitor-pair',
+        isTest: false,
+      });
+
+      // Turn 1: Modern paired flags (both user and assistant have isUnanswered: true)
+      const q1 = await createWorkspaceMessage(pairWsId, {
+        conversationId: conv._id,
+        role: 'user',
+        content: 'Do you accept Apple Pay?',
+        isUnanswered: true,
+        isGreeting: false,
+      });
+      await createWorkspaceMessage(pairWsId, {
+        conversationId: conv._id,
+        role: 'assistant',
+        content: 'I do not have enough information in the knowledge base to answer this question.',
+        isUnanswered: true,
+      });
+
+      // Turn 2: Legacy shape (user had isUnanswered: false, only assistant had isUnanswered: true)
+      const q2 = await createWorkspaceMessage(pairWsId, {
+        conversationId: conv._id,
+        role: 'user',
+        content: 'how much tandoori chicken price',
+        isUnanswered: false,
+        isGreeting: false,
+      });
+      await createWorkspaceMessage(pairWsId, {
+        conversationId: conv._id,
+        role: 'assistant',
+        content: 'I do not have enough information in the knowledge base to answer this question.',
+        isUnanswered: true,
+      });
+
+      expect(await countWorkspaceUnansweredMessages(pairWsId)).toBe(2);
+      const list = await listWorkspaceUnansweredQuestions(pairWsId);
+      expect(list.map((q) => q.question)).toEqual(
+        expect.arrayContaining(['Do you accept Apple Pay?', 'how much tandoori chicken price'])
+      );
+
+      // Dismissing modern pair removes both messages from count and review
+      expect(await dismissWorkspaceUnansweredMessage(pairWsId, q1._id)).toBe(true);
+      expect(await countWorkspaceUnansweredMessages(pairWsId)).toBe(1);
+      expect((await listWorkspaceUnansweredQuestions(pairWsId)).map((q) => q.question)).toEqual([
+        'how much tandoori chicken price',
+      ]);
+
+      // Dismissing legacy pair removes it cleanly and rejects repeat dismissal
+      expect(await dismissWorkspaceUnansweredMessage(pairWsId, q2._id)).toBe(true);
+      expect(await dismissWorkspaceUnansweredMessage(pairWsId, q2._id)).toBe(false);
+      expect(await countWorkspaceUnansweredMessages(pairWsId)).toBe(0);
+      expect(await listWorkspaceUnansweredQuestions(pairWsId)).toHaveLength(0);
+    });
   });
 });
 

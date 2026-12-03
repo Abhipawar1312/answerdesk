@@ -172,17 +172,19 @@ export async function POST(req: Request) {
       });
     }
 
-    // Record non-greeting customer message
+    // 8. Embed Query & Search Knowledge Base
+    const queryVector = await embedQuery(message);
+    const searchResult = await searchWorkspaceChunks(workspace._id, queryVector);
+
+    // Record non-greeting customer message with retrieval outcome for unanswered review
     await createWorkspaceMessage(workspace._id, {
       conversationId: conv._id,
       role: 'user',
       content: message,
       isGreeting: false,
+      isUnanswered: searchResult.isUnanswered,
+      sourceChunkIds: searchResult.chunks.map((c) => c._id),
     });
-
-    // 8. Embed Query & Search Knowledge Base
-    const queryVector = await embedQuery(message);
-    const searchResult = await searchWorkspaceChunks(workspace._id, queryVector);
 
     // 9. Unanswered Query Handling (Bypass generative model; does NOT consume monthly quota)
     if (searchResult.isUnanswered) {

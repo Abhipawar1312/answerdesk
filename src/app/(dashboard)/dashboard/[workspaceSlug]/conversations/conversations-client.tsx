@@ -143,7 +143,7 @@ export function ConversationsClient({
                 <div className="min-w-0 flex-1 pr-4">
                   <div className="flex items-center gap-2 mb-1.5">
                     <span className="text-xs font-semibold text-foreground truncate">
-                      {conv.isTest ? 'Test Chat' : `Visitor ${conv.visitorId.slice(0, 12)}`}
+                      {conv.isTest ? 'Test Chat' : 'Website Visitor'}
                     </span>
 
                     {conv.isTest && (

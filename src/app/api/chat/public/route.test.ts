@@ -11,6 +11,8 @@ import {
   insertWorkspaceDocumentChunks,
   getWorkspaceMessages,
   createWorkspaceConversation,
+  listWorkspaceUnansweredQuestions,
+  countWorkspaceUnansweredMessages,
 } from '@/lib/db/scoped-queries';
 import { getRateLimiter } from '@/lib/rate-limiter';
 
@@ -213,6 +215,25 @@ describe('Public Chat API Route (/api/chat/public)', () => {
     // Deflected ("I do not know") answers do NOT increment monthlyMessageCount
     const ws = await Workspace.findById(workspaceId);
     expect(ws?.monthlyMessageCount).toBe(0);
+
+    // User question MUST be recorded as unanswered so it appears in Unanswered Questions Review
+    const convId = JSON.parse(
+      text
+        .split('\n\n')
+        .find((line) => line.includes('"type":"done"'))!
+        .replace(/^data:\s*/, '')
+    ).conversationId;
+    const msgs = await getWorkspaceMessages(workspaceId, convId);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0].role).toBe('user');
+    expect(msgs[0].isUnanswered).toBe(true);
+    expect(msgs[1].role).toBe('assistant');
+    expect(msgs[1].isUnanswered).toBe(true);
+
+    const reviewItems = await listWorkspaceUnansweredQuestions(workspaceId);
+    expect(reviewItems).toHaveLength(1);
+    expect(reviewItems[0].question).toBe('Completely off topic question');
+    expect(await countWorkspaceUnansweredMessages(workspaceId)).toBe(1);
   });
 
   it('streams answered responses and saves message with citations', async () => {

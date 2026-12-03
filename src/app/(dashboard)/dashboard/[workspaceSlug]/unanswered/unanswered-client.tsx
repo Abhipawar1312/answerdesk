@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { HelpCircle, PlusCircle, ArrowUpRight, MessageSquare, Clock, X, Check, Loader2 } from 'lucide-react';
+import { HelpCircle, PlusCircle, ArrowUpRight, MessageSquare, Clock, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -92,8 +92,12 @@ export function UnansweredClient({
         return;
       }
 
-      // Remove question from active review list
+      // Mark question dismissed in DB and remove from active review list
       if (activeQuestion) {
+        await dismissUnansweredQuestionAction({
+          workspaceSlug,
+          messageId: activeQuestion.messageId,
+        });
         setQuestions((prev) => prev.filter((q) => q.messageId !== activeQuestion.messageId));
       }
       setActiveQuestion(null);
@@ -132,7 +136,7 @@ export function UnansweredClient({
             {isDismissingAll ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
             ) : (
-              <Check className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
+              <X className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
             )}
             Dismiss All
           </Button>
@@ -169,10 +173,12 @@ export function UnansweredClient({
                       <Clock className="w-3 h-3" />
                       {formattedDate}
                     </span>
-                    <span>&bull;</span>
-                    <span className="truncate">
-                      {item.isTest ? 'Sandbox test' : `Visitor ${item.visitorId.slice(0, 10)}`}
-                    </span>
+                    {item.isTest && (
+                      <>
+                        <span>&bull;</span>
+                        <span className="truncate">Sandbox test</span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -188,7 +194,7 @@ export function UnansweredClient({
                     {dismissingId === item.messageId ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
                     ) : (
-                      <Check className="w-3.5 h-3.5 mr-1" />
+                      <X className="w-3.5 h-3.5 mr-1" />
                     )}
                     Dismiss
                   </Button>

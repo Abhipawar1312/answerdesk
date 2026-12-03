@@ -64,7 +64,7 @@ async function ConversationDetailData({
           </Link>
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-foreground flex items-center gap-2">
-              {conversation.isTest ? 'Test Chat Session' : `Visitor ${conversation.visitorId.slice(0, 14)}`}
+              {conversation.isTest ? 'Test Chat Session' : 'Website Visitor Chat'}
               {conversation.isTest && (
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-muted/60 text-muted-foreground border border-border/60">
                   Sandbox

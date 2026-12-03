@@ -210,23 +210,8 @@ export async function countWorkspaceUnansweredMessages(
   workspaceId: string | Types.ObjectId
 ): Promise<number> {
   const wId = toObjectId(workspaceId);
-
-  // Exclude owner test chats
-  const customerConvs = await Conversation.find(
-    { workspaceId: wId, isTest: { $ne: true } },
-    { _id: 1 }
-  ).lean<IConversation[]>();
-
-  if (customerConvs.length === 0) return 0;
-  const convIds = customerConvs.map((c) => c._id);
-
-  // Count only un-dismissed unanswered messages in real customer conversations
-  return Message.countDocuments({
-    workspaceId: wId,
-    conversationId: { $in: convIds },
-    isUnanswered: true,
-    isDismissed: { $ne: true },
-  });
+  const { questions } = await resolveCustomerUnansweredEntries(wId);
+  return questions.length;
 }
 
 export async function countWorkspaceChunks(
@@ -1210,6 +1195,97 @@ export interface UnansweredQuestionItem {
 }
 
 /**
+ * Resolves unique, un-dismissed customer questions that received an unanswered fallback.
+ * Handles both user-flagged messages and legacy assistant-only unanswered messages.
+ */
+async function resolveCustomerUnansweredEntries(wId: Types.ObjectId): Promise<{
+  convMap: Map<string, IConversation>;
+  convIds: Types.ObjectId[];
+  questions: IMessage[];
+}> {
+  const customerConvs = await Conversation.find(
+    { workspaceId: wId, isTest: { $ne: true } },
+    { _id: 1, visitorId: 1, isTest: 1 }
+  ).lean<IConversation[]>();
+
+  if (customerConvs.length === 0) {
+    return { convMap: new Map(), convIds: [], questions: [] };
+  }
+
+  const convMap = new Map(customerConvs.map((c) => [c._id.toString(), c]));
+  const convIds = customerConvs.map((c) => c._id);
+
+  const flaggedMsgs = await Message.find({
+    workspaceId: wId,
+    conversationId: { $in: convIds },
+    isUnanswered: true,
+    isDismissed: { $ne: true },
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .lean<IMessage[]>();
+
+  if (flaggedMsgs.length === 0) {
+    return { convMap, convIds, questions: [] };
+  }
+
+  const questionMap = new Map<string, IMessage>();
+  const assistantConvIds = new Set<string>();
+
+  for (const msg of flaggedMsgs) {
+    if (msg.role === 'user') {
+      questionMap.set(msg._id.toString(), msg);
+    } else if (msg.role === 'assistant') {
+      assistantConvIds.add(msg.conversationId.toString());
+    }
+  }
+
+  // Pair assistant-flagged fallback replies back to the preceding customer question
+  // (deduplicates user+assistant pairs and recovers historical public chats)
+  if (assistantConvIds.size > 0) {
+    const convObjectIds = Array.from(assistantConvIds).map((id) => toObjectId(id));
+    const convMsgs = await Message.find(
+      { workspaceId: wId, conversationId: { $in: convObjectIds } },
+      { _id: 1, conversationId: 1, role: 1, content: 1, isUnanswered: 1, isDismissed: 1, createdAt: 1 }
+    )
+      .sort({ createdAt: 1, _id: 1 })
+      .lean<IMessage[]>();
+
+    const byConv = new Map<string, IMessage[]>();
+    for (const m of convMsgs) {
+      const key = m.conversationId.toString();
+      const list = byConv.get(key) ?? [];
+      list.push(m);
+      byConv.set(key, list);
+    }
+
+    for (const msgs of byConv.values()) {
+      for (let i = 0; i < msgs.length; i++) {
+        const msg = msgs[i];
+        if (msg.role !== 'assistant' || !msg.isUnanswered || msg.isDismissed) {
+          continue;
+        }
+        for (let j = i - 1; j >= 0; j--) {
+          if (msgs[j].role === 'user') {
+            if (!msgs[j].isDismissed) {
+              questionMap.set(msgs[j]._id.toString(), msgs[j]);
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const questions = Array.from(questionMap.values()).sort((a, b) => {
+    const timeDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    if (timeDiff !== 0) return timeDiff;
+    return b._id.toString().localeCompare(a._id.toString());
+  });
+
+  return { convMap, convIds, questions };
+}
+
+/**
  * Lists unanswered questions for review in the dashboard.
  * Excludes owner test chats and dismissed items.
  */
@@ -1220,29 +1296,10 @@ export async function listWorkspaceUnansweredQuestions(
   const wId = toObjectId(workspaceId);
   const { limit = 50, skip = 0 } = options;
 
-  // Find non-test conversations
-  const customerConvs = await Conversation.find(
-    { workspaceId: wId, isTest: { $ne: true } },
-    { _id: 1, visitorId: 1, isTest: 1 }
-  ).lean<IConversation[]>();
+  const { convMap, questions } = await resolveCustomerUnansweredEntries(wId);
+  const paginated = questions.slice(skip, skip + limit);
 
-  if (customerConvs.length === 0) return [];
-  const convMap = new Map(customerConvs.map((c) => [c._id.toString(), c]));
-  const convIds = customerConvs.map((c) => c._id);
-
-  const unansweredMsgs = await Message.find({
-    workspaceId: wId,
-    conversationId: { $in: convIds },
-    role: 'user',
-    isUnanswered: true,
-    isDismissed: { $ne: true },
-  })
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(limit)
-    .lean<IMessage[]>();
-
-  return unansweredMsgs.map((m) => {
+  return paginated.map((m) => {
     const c = convMap.get(m.conversationId.toString());
     return {
       messageId: m._id.toString(),
@@ -1256,7 +1313,7 @@ export async function listWorkspaceUnansweredQuestions(
 }
 
 /**
- * Dismisses a single unanswered question for a workspace.
+ * Dismisses a single unanswered question and any paired assistant fallback reply.
  */
 export async function dismissWorkspaceUnansweredMessage(
   workspaceId: string | Types.ObjectId,
@@ -1264,8 +1321,45 @@ export async function dismissWorkspaceUnansweredMessage(
 ): Promise<boolean> {
   const wId = toObjectId(workspaceId);
   const mId = toObjectId(messageId);
-  const res = await Message.updateOne(
-    { _id: mId, workspaceId: wId, isUnanswered: true },
+
+  const target = await Message.findOne({ _id: mId, workspaceId: wId }).lean<IMessage | null>();
+  if (!target) return false;
+
+  const convMsgs = await Message.find(
+    { workspaceId: wId, conversationId: target.conversationId },
+    { _id: 1, role: 1, isUnanswered: 1, isDismissed: 1, createdAt: 1 }
+  )
+    .sort({ createdAt: 1, _id: 1 })
+    .lean<IMessage[]>();
+
+  const targetIdx = convMsgs.findIndex((m) => m._id.toString() === mId.toString());
+  if (targetIdx === -1) return false;
+
+  const idsToDismiss: Types.ObjectId[] = [target._id];
+  let hasUnansweredTurn = target.isUnanswered;
+
+  if (target.role === 'user') {
+    for (let i = targetIdx + 1; i < convMsgs.length; i++) {
+      const nextMsg = convMsgs[i];
+      if (nextMsg.role === 'user') break;
+      if (nextMsg.role === 'assistant' && nextMsg.isUnanswered) {
+        hasUnansweredTurn = true;
+        idsToDismiss.push(nextMsg._id);
+      }
+    }
+  } else {
+    for (let i = targetIdx - 1; i >= 0; i--) {
+      if (convMsgs[i].role === 'user') {
+        idsToDismiss.push(convMsgs[i]._id);
+        break;
+      }
+    }
+  }
+
+  if (!hasUnansweredTurn) return false;
+
+  const res = await Message.updateMany(
+    { _id: { $in: idsToDismiss }, workspaceId: wId, isDismissed: { $ne: true } },
     { $set: { isDismissed: true } }
   );
   return res.modifiedCount > 0;
@@ -1278,19 +1372,26 @@ export async function dismissAllWorkspaceUnansweredMessages(
   workspaceId: string | Types.ObjectId
 ): Promise<number> {
   const wId = toObjectId(workspaceId);
-  const customerConvs = await Conversation.find(
-    { workspaceId: wId, isTest: { $ne: true } },
-    { _id: 1 }
-  ).lean<IConversation[]>();
+  const { convIds, questions } = await resolveCustomerUnansweredEntries(wId);
 
-  if (customerConvs.length === 0) return 0;
-  const convIds = customerConvs.map((c) => c._id);
+  if (convIds.length === 0) return 0;
 
-  const res = await Message.updateMany(
-    { workspaceId: wId, conversationId: { $in: convIds }, isUnanswered: true, isDismissed: { $ne: true } },
+  const questionIds = questions.map((q) => q._id);
+  await Message.updateMany(
+    {
+      workspaceId: wId,
+      conversationId: { $in: convIds },
+      $or: [
+        { isUnanswered: true, isDismissed: { $ne: true } },
+        ...(questionIds.length > 0
+          ? [{ _id: { $in: questionIds }, isDismissed: { $ne: true } }]
+          : []),
+      ],
+    },
     { $set: { isDismissed: true } }
   );
-  return res.modifiedCount;
+
+  return questions.length;
 }
 
 /**
