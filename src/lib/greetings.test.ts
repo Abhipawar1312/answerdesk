@@ -16,6 +16,12 @@ describe('Greeting and Thanks Detection (greetings.ts)', () => {
     const res3 = detectGreetingOrThanks('Good morning!!', 'Acme Corp');
     expect(res3.isHandled).toBe(true);
     expect(res3.reply).toContain('Acme Corp');
+
+    for (const casual of ['hii', 'Hiii!', 'hii 👋', 'heyyyy', 'hellooo', 'hlo', 'namaste', 'How are you?', 'what can you do?', 'help']) {
+      const res = detectGreetingOrThanks(casual, 'QuickBite Support');
+      expect(res.isHandled).toBe(true);
+      expect(res.type).toBe('greeting');
+    }
   });
 
   it('detects English thank-you messages', () => {
@@ -27,6 +33,12 @@ describe('Greeting and Thanks Detection (greetings.ts)', () => {
     const res2 = detectGreetingOrThanks('thanks');
     expect(res2.isHandled).toBe(true);
     expect(res2.type).toBe('thanks');
+
+    for (const casualThanks of ['thnx', 'dhanyawad', 'shukriya', 'ok', 'okkk', 'bye', 'byee!']) {
+      const res = detectGreetingOrThanks(casualThanks);
+      expect(res.isHandled).toBe(true);
+      expect(res.type).toBe('thanks');
+    }
   });
 
   it('detects Hindi greetings and thanks', () => {
@@ -57,6 +69,8 @@ describe('Greeting and Thanks Detection (greetings.ts)', () => {
   it('returns isHandled: false for actual questions', () => {
     expect(detectGreetingOrThanks('What is your refund policy?').isHandled).toBe(false);
     expect(detectGreetingOrThanks('How do I contact support?').isHandled).toBe(false);
+    expect(detectGreetingOrThanks('hii, what is the delivery fee?').isHandled).toBe(false);
+    expect(detectGreetingOrThanks('help me track my order').isHandled).toBe(false);
     expect(detectGreetingOrThanks('नमस्ते, मुझे रिफंड कैसे मिलेगा?').isHandled).toBe(false);
     expect(detectGreetingOrThanks('').isHandled).toBe(false);
   });

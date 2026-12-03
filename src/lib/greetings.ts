@@ -13,11 +13,13 @@ export interface GreetingResponse {
   reply?: string;
 }
 
-// Normalize by stripping punctuation, extra whitespace, and emojis
+// Normalize by stripping punctuation, emojis, and collapsing whitespace
 function cleanInput(text: string): string {
   return text
     .toLowerCase()
+    .replace(/\p{Extended_Pictographic}|\uFE0F/gu, '')
     .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?'"!\।\॥]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -31,8 +33,15 @@ const EN_GREETINGS = new Set([
   'good morning',
   'good afternoon',
   'good evening',
+  'good night',
+  'gm',
+  'gn',
   'greetings',
   'howdy',
+  'hola',
+  'yo',
+  'sup',
+  'whats up',
 ]);
 
 const EN_THANKS = new Set([
@@ -41,10 +50,84 @@ const EN_THANKS = new Set([
   'thank you so much',
   'thank you very much',
   'thanks a lot',
+  'thanks so much',
   'thx',
   'ty',
+  'thnx',
+  'thanx',
+  'tysm',
+  'thank u',
+  'thankyou',
   'appreciate it',
   'much appreciated',
+  'ok thanks',
+  'okay thanks',
+  'ok thank you',
+  'okay thank you',
+]);
+
+const EN_SMALL_TALK_STATUS = new Set([
+  'how are you',
+  'how are u',
+  'how r u',
+  'how r you',
+  'hru',
+  'how are you doing',
+  'how do you do',
+  'how is it going',
+  'kaise ho',
+  'kaise ho aap',
+  'kya haal hai',
+  'kasa kay',
+  'kase ahat',
+]);
+
+const EN_BOT_HELP = new Set([
+  'who are you',
+  'what are you',
+  'what is your name',
+  'what can you do',
+  'how can you help',
+  'how can you help me',
+  'what can you help me with',
+  'what can i ask',
+  'help',
+  'help me',
+]);
+
+const EN_FAREWELL_OR_ACK = new Set([
+  'bye',
+  'goodbye',
+  'good bye',
+  'see you',
+  'cya',
+  'take care',
+  'tc',
+  'ok',
+  'okay',
+  'got it',
+  'alright',
+  'great',
+  'awesome',
+  'cool',
+  'nice',
+  'understood',
+]);
+
+const ROMANIZED_INDIC_GREETINGS = new Set([
+  'namaste',
+  'namastey',
+  'namaskar',
+  'namaskaar',
+  'pranam',
+  'pranaam',
+]);
+
+const ROMANIZED_INDIC_THANKS = new Set([
+  'dhanyawad',
+  'dhanyavaad',
+  'shukriya',
+  'shukriyaa',
 ]);
 
 const HI_GREETINGS = new Set([
@@ -76,6 +159,31 @@ const MR_THANKS = new Set([
   'खूप खूप धन्यवाद',
   'खूप धन्यवाद',
 ]);
+
+function matchesStretchedGreeting(cleaned: string): boolean {
+  return (
+    /^h+i+(\s+there)?$/.test(cleaned) ||
+    /^h+e+y+(\s+there)?$/.test(cleaned) ||
+    /^h+e+l+o+(\s+there)?$/.test(cleaned) ||
+    /^h+l+[ow]+$/.test(cleaned) ||
+    /^y+o+$/.test(cleaned) ||
+    /^h+o+l+a+$/.test(cleaned)
+  );
+}
+
+function matchesStretchedThanks(cleaned: string): boolean {
+  return (
+    /^t+h+(a|e)?n+k+s*$/.test(cleaned) ||
+    /^t+h+x+$/.test(cleaned)
+  );
+}
+
+function matchesStretchedAckOrBye(cleaned: string): boolean {
+  return (
+    /^o+k+a*y*$/.test(cleaned) ||
+    /^b+y+e+$/.test(cleaned)
+  );
+}
 
 export function detectGreetingOrThanks(input: string, workspaceName?: string): GreetingResponse {
   const cleaned = cleanInput(input);
@@ -123,8 +231,8 @@ export function detectGreetingOrThanks(input: string, workspaceName?: string): G
     };
   }
 
-  // English checks
-  if (EN_GREETINGS.has(cleaned)) {
+  // English & Romanized greetings (including stretched casual variants like "hii", "heyy", "helloo")
+  if (EN_GREETINGS.has(cleaned) || ROMANIZED_INDIC_GREETINGS.has(cleaned) || matchesStretchedGreeting(cleaned)) {
     return {
       isHandled: true,
       type: 'greeting',
@@ -133,12 +241,43 @@ export function detectGreetingOrThanks(input: string, workspaceName?: string): G
     };
   }
 
-  if (EN_THANKS.has(cleaned)) {
+  // Conversational status check ("how are you", "kaise ho", "kasa kay")
+  if (EN_SMALL_TALK_STATUS.has(cleaned)) {
+    return {
+      isHandled: true,
+      type: 'greeting',
+      language: 'en',
+      reply: `I'm doing great, thanks for asking! How can I assist you today? Feel free to ask any question about${wsName ? ` ${workspaceName}'s` : ''} services, policies, or documentation.`,
+    };
+  }
+
+  // Assistant identity / capability questions ("who are you", "what can you do", "help")
+  if (EN_BOT_HELP.has(cleaned)) {
+    return {
+      isHandled: true,
+      type: 'greeting',
+      language: 'en',
+      reply: `I'm the${wsName} AI Assistant! I can answer your questions in English, Hindi, or Marathi based on our official documentation. Ask me anything about${workspaceName ? ` ${workspaceName}'s` : ''} features, pricing, or policies.`,
+    };
+  }
+
+  // English & Romanized thanks
+  if (EN_THANKS.has(cleaned) || ROMANIZED_INDIC_THANKS.has(cleaned) || matchesStretchedThanks(cleaned)) {
     return {
       isHandled: true,
       type: 'thanks',
       language: 'en',
       reply: "You're welcome! Let me know if you need help with anything else.",
+    };
+  }
+
+  // Casual acknowledgements & farewells ("ok", "okay", "bye", "goodbye")
+  if (EN_FAREWELL_OR_ACK.has(cleaned) || matchesStretchedAckOrBye(cleaned)) {
+    return {
+      isHandled: true,
+      type: 'thanks',
+      language: 'en',
+      reply: 'Glad to help! Feel free to reach out anytime if you have more questions.',
     };
   }
 
