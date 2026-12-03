@@ -174,6 +174,29 @@ startxref
         /The PDF contains no readable text/i
       );
     });
+
+    it('initializes DOMMatrix shim cleanly when DOMMatrix is missing in serverless runtime', async () => {
+      const fs = await import('fs');
+      const path = await import('path');
+      const fixturePath = path.join(process.cwd(), 'src/tests/fixtures/real-text.pdf');
+      const buffer = fs.readFileSync(fixturePath);
+
+      const g = globalThis as Record<string, unknown>;
+      const origDomMatrix = g.DOMMatrix;
+      Reflect.deleteProperty(globalThis, 'DOMMatrix');
+
+      try {
+        const result = await extractTextFromBuffer(buffer, 'serverless.pdf');
+        expect(result.fileType).toBe('pdf');
+        expect(result.text).toContain('Sunrise Bakery sells croissants');
+      } finally {
+        if (origDomMatrix !== undefined) {
+          g.DOMMatrix = origDomMatrix;
+        } else {
+          Reflect.deleteProperty(globalThis, 'DOMMatrix');
+        }
+      }
+    });
   });
 });
 

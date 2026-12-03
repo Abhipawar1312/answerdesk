@@ -1,5 +1,35 @@
-import { PDFParse } from 'pdf-parse';
+import type { PDFParse } from 'pdf-parse';
 import { PLAN_LIMITS, WorkspacePlan } from '@/lib/constants';
+
+function ensurePdfGlobals(): void {
+  const g = globalThis as Record<string, unknown>;
+  if (typeof g.DOMMatrix === 'undefined') {
+    // Minimal 2D DOMMatrix shim so pdfjs-dist initializes cleanly when @napi-rs/canvas
+    // is omitted from serverless traces; text extraction only inspects transforms.
+    g.DOMMatrix = class DOMMatrixShim {
+      a = 1;
+      b = 0;
+      c = 0;
+      d = 1;
+      e = 0;
+      f = 0;
+    };
+  }
+}
+
+async function loadPdfParseClass(): Promise<typeof PDFParse> {
+  ensurePdfGlobals();
+
+  const g = globalThis as Record<string, unknown>;
+  if (!g.pdfjsWorker) {
+    // Preload pdfjs worker onto globalThis so PDFParse avoids dynamic ./pdf.worker.mjs
+    // and avoids importing pdf-parse/worker (which eagerly pulls @napi-rs/canvas).
+    g.pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
+  }
+
+  const { PDFParse: PdfParseClass } = await import('pdf-parse');
+  return PdfParseClass;
+}
 
 export type SupportedFileType = 'txt' | 'md' | 'pdf';
 
@@ -177,8 +207,9 @@ export async function extractTextFromBuffer(
 
     let parser: PDFParse | null = null;
     try {
+      const PdfParseClass = await loadPdfParseClass();
       const uint8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-      parser = new PDFParse({ data: uint8 });
+      parser = new PdfParseClass({ data: uint8 });
       const result = await parser.getText();
       const rawText = result.text || '';
       const extractedText = stripPdfPageMarkers(rawText);

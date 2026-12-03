@@ -14,6 +14,9 @@ import { PLAN_LIMITS } from '@/lib/constants';
 import { FileText } from 'lucide-react';
 import DocumentsLoading from './loading';
 
+// Extend timeout for multi-chunk embedding & PDF ingestion actions invoked from this route
+export const maxDuration = 60;
+
 export default function DocumentsPage({
   params,
 }: {

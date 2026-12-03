@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['pdf-parse'],
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: {
+    serverActions: {
+      bodySizeLimit: '26mb',
+    },
+  },
   async headers() {
     return [
       {

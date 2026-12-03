@@ -731,6 +731,36 @@ describe('Document Upload Action & Storage Key Security', () => {
         expect(doc?.fileType).toBe('pdf');
         expect(doc?.chunkCount).toBeGreaterThan(0);
       });
+
+      it('catches unexpected database/lock errors in document actions without throwing unhandled 500s', async () => {
+        const lockSpy = vi
+          .spyOn(Workspace, 'findOneAndUpdate')
+          .mockRejectedValueOnce(new Error('Simulated Mongo connection reset at 10.0.0.1'));
+
+        const faqRes = await createFaqDocumentAction({
+          workspaceSlug: 'storage-ws',
+          title: 'FAQ DB Error Test',
+          content: 'Valid content for testing outer catch guard cleanly.',
+        });
+        expect(faqRes.success).toBe(false);
+        expect(faqRes.error).toBe('Failed to process and index knowledge entry. Please try again.');
+        expect(faqRes.error).not.toContain('10.0.0.1');
+
+        lockSpy.mockRejectedValueOnce(new Error('Simulated lock timeout at 10.0.0.2'));
+        const file = new File(['Hello markdown content with enough text.'], 'note.md', {
+          type: 'text/markdown',
+        });
+        const formData = new FormData();
+        formData.append('workspaceSlug', 'storage-ws');
+        formData.append('file', file);
+
+        const uploadRes = await uploadDocumentAction(formData);
+        expect(uploadRes.success).toBe(false);
+        expect(uploadRes.error).toBe('Failed to process and index document. Please try again.');
+        expect(uploadRes.error).not.toContain('10.0.0.2');
+
+        lockSpy.mockRestore();
+      });
     });
   });
 });
