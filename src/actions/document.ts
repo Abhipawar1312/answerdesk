@@ -25,7 +25,7 @@ import {
   isProcessingTimedOut,
 } from '@/lib/db/scoped-queries';
 import { isValidObjectId } from '@/lib/db/plugins/enforceWorkspaceScoping';
-import { PLAN_LIMITS, FAQ_LIMITS, INGESTION_LIMITS } from '@/lib/constants';
+import { PLAN_LIMITS, FAQ_LIMITS, INGESTION_LIMITS, type WorkspacePlan } from '@/lib/constants';
 import { chunkText } from '@/services/text-chunker';
 import { embedDocumentChunks, EmbeddingServiceError } from '@/services/embedding-service';
 import { extractTextFromBuffer, FileExtractionError } from '@/services/file-extractor';
@@ -94,6 +94,73 @@ async function safeReleaseWorkspaceIngestLock(
   }
 }
 
+async function checkHourlyAndDocumentQuota(params: {
+  workspaceId: Types.ObjectId;
+  plan: WorkspacePlan;
+  excludeDocumentId?: Types.ObjectId;
+  docLimitMessage: (maxDocuments: number) => string;
+}): Promise<string | null> {
+  const planLimits = PLAN_LIMITS[params.plan] ?? PLAN_LIMITS.free;
+  const maxAttemptsPerHour =
+    planLimits.maxIngestionAttemptsPerHour ?? INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace;
+
+  const hourlyAttempts = await countRecentWorkspaceIngestAttempts(params.workspaceId, 3600 * 1000);
+  if (hourlyAttempts >= maxAttemptsPerHour) {
+    return `You have reached the maximum of ${maxAttemptsPerHour} indexing attempts per hour for this workspace. Please try again later.`;
+  }
+
+  const docCount = await countWorkspaceDocuments(
+    params.workspaceId,
+    params.excludeDocumentId ? { excludeDocumentId: params.excludeDocumentId } : undefined
+  );
+  if (docCount >= planLimits.maxDocuments) {
+    return params.docLimitMessage(planLimits.maxDocuments);
+  }
+
+  return null;
+}
+
+async function checkChunkQuotaAndRateLimit(params: {
+  workspaceId: Types.ObjectId;
+  plan: WorkspacePlan;
+  chunkCount: number;
+  excludeDocumentId?: Types.ObjectId;
+  quotaFirst?: boolean;
+  rateLimitMessage: (maxChunksPerMinute: number) => string;
+  chunkQuotaMessage: (currentChunks: number, maxChunks: number) => string;
+}): Promise<string | null> {
+  const planLimits = PLAN_LIMITS[params.plan] ?? PLAN_LIMITS.free;
+  const maxChunksPerMinute =
+    planLimits.maxChunksPerMinute ?? INGESTION_LIMITS.maxChunksPerMinutePerWorkspace;
+
+  if (params.quotaFirst) {
+    const currentChunks = await countWorkspaceChunks(
+      params.workspaceId,
+      params.excludeDocumentId ? { excludeDocumentId: params.excludeDocumentId } : undefined
+    );
+    if (currentChunks + params.chunkCount > planLimits.maxChunks) {
+      return params.chunkQuotaMessage(currentChunks, planLimits.maxChunks);
+    }
+  }
+
+  const recentChunks = await countRecentWorkspaceChunks(params.workspaceId, 60 * 1000);
+  if (recentChunks + params.chunkCount > maxChunksPerMinute) {
+    return params.rateLimitMessage(maxChunksPerMinute);
+  }
+
+  if (!params.quotaFirst) {
+    const currentChunks = await countWorkspaceChunks(
+      params.workspaceId,
+      params.excludeDocumentId ? { excludeDocumentId: params.excludeDocumentId } : undefined
+    );
+    if (currentChunks + params.chunkCount > planLimits.maxChunks) {
+      return params.chunkQuotaMessage(currentChunks, planLimits.maxChunks);
+    }
+  }
+
+  return null;
+}
+
 export async function createFaqDocumentAction(data: z.infer<typeof createFaqSchema>) {
   const parsed = createFaqSchema.safeParse(data);
   if (!parsed.success) {
@@ -121,24 +188,15 @@ export async function createFaqDocumentAction(data: z.infer<typeof createFaqSche
     }
 
     try {
-      // 3. Per-Workspace Ingestion Rate Limits (From Database)
-      // 3a. Max 10 attempts per hour (including failed and retried attempts, persistent across deletion)
-      const hourlyAttempts = await countRecentWorkspaceIngestAttempts(workspace._id, 3600 * 1000);
-      if (hourlyAttempts >= INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace) {
-        return {
-          success: false,
-          error: `You have reached the maximum of ${INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace} indexing attempts per hour for this workspace. Please try again later.`,
-        };
-      }
-
-      // 4. Plan Quota Checks (failed documents are excluded from countWorkspaceDocuments)
-      const planLimits = PLAN_LIMITS[workspace.plan];
-      const docCount = await countWorkspaceDocuments(workspace._id);
-      if (docCount >= planLimits.maxDocuments) {
-        return {
-          success: false,
-          error: `You have reached the maximum document limit (${planLimits.maxDocuments}) for your plan. Please upgrade to add more knowledge base articles.`,
-        };
+      // 3 & 4. Per-Workspace Ingestion Rate Limits and Plan Document Quota
+      const preChunkLimitError = await checkHourlyAndDocumentQuota({
+        workspaceId: workspace._id,
+        plan: workspace.plan,
+        docLimitMessage: (maxDocuments) =>
+          `You have reached the maximum document limit (${maxDocuments}) for your plan. Please upgrade to add more knowledge base articles.`,
+      });
+      if (preChunkLimitError) {
+        return { success: false, error: preChunkLimitError };
       }
 
       // 5. Chunk the FAQ content losslessly
@@ -147,22 +205,18 @@ export async function createFaqDocumentAction(data: z.infer<typeof createFaqSche
         return { success: false, error: 'FAQ content did not produce any valid text segments.' };
       }
 
-      // 3b. Max chunks per minute per workspace (from IngestAttempt log, raised to 15 so 10k-char entries fit)
-      const recentChunks = await countRecentWorkspaceChunks(workspace._id, 60 * 1000);
-      if (recentChunks + chunks.length > INGESTION_LIMITS.maxChunksPerMinutePerWorkspace) {
-        return {
-          success: false,
-          error: `Your workspace has reached the limit of ${INGESTION_LIMITS.maxChunksPerMinutePerWorkspace} chunks per minute. Please wait 60 seconds before indexing more.`,
-        };
-      }
-
-      // Total chunks quota check
-      const currentChunks = await countWorkspaceChunks(workspace._id);
-      if (currentChunks + chunks.length > planLimits.maxChunks) {
-        return {
-          success: false,
-          error: `Adding this FAQ would exceed your workspace chunk limit (${planLimits.maxChunks} chunks). Please remove old documents or upgrade your plan.`,
-        };
+      // 3b & 4b. Plan-tiered chunks per minute and total chunk quota checks
+      const chunkLimitError = await checkChunkQuotaAndRateLimit({
+        workspaceId: workspace._id,
+        plan: workspace.plan,
+        chunkCount: chunks.length,
+        rateLimitMessage: (maxChunksPerMinute) =>
+          `Your workspace has reached the limit of ${maxChunksPerMinute} chunks per minute. Please wait 60 seconds before indexing more.`,
+        chunkQuotaMessage: (_current, maxChunks) =>
+          `Adding this FAQ would exceed your workspace chunk limit (${maxChunks} chunks). Please remove old documents or upgrade your plan.`,
+      });
+      if (chunkLimitError) {
+        return { success: false, error: chunkLimitError };
       }
 
       // 6. Record Ingestion Attempt in persistent audit log (persists even if document is deleted)
@@ -318,24 +372,15 @@ export async function uploadDocumentAction(
     }
 
     try {
-      // 4. Per-Workspace Ingestion Rate Limits (From Database)
-      // 4a. Max 10 attempts per hour
-      const hourlyAttempts = await countRecentWorkspaceIngestAttempts(workspace._id, 3600 * 1000);
-      if (hourlyAttempts >= INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace) {
-        return {
-          success: false,
-          error: `You have reached the maximum of ${INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace} indexing attempts per hour for this workspace. Please try again later.`,
-        };
-      }
-
-      // 4b. Plan Document Quota
-      const planLimits = PLAN_LIMITS[workspace.plan];
-      const docCount = await countWorkspaceDocuments(workspace._id);
-      if (docCount >= planLimits.maxDocuments) {
-        return {
-          success: false,
-          error: `You have reached the maximum document limit (${planLimits.maxDocuments}) for your plan. Please upgrade to add more documents.`,
-        };
+      // 4. Per-Workspace Ingestion Rate Limits and Plan Document Quota
+      const preChunkLimitError = await checkHourlyAndDocumentQuota({
+        workspaceId: workspace._id,
+        plan: workspace.plan,
+        docLimitMessage: (maxDocuments) =>
+          `You have reached the maximum document limit (${maxDocuments}) for your plan. Please upgrade to add more documents.`,
+      });
+      if (preChunkLimitError) {
+        return { success: false, error: preChunkLimitError };
       }
 
       // 5. Chunk extracted text losslessly
@@ -344,22 +389,19 @@ export async function uploadDocumentAction(
         return { success: false, error: 'The document did not produce any valid text segments.' };
       }
 
-      // 4c. Plan Chunk Quota
-      const currentChunkCount = await countWorkspaceChunks(workspace._id);
-      if (currentChunkCount + chunks.length > planLimits.maxChunks) {
-        return {
-          success: false,
-          error: `Adding this document (${chunks.length} chunks) would exceed your workspace chunk limit (${currentChunkCount}/${planLimits.maxChunks}).`,
-        };
-      }
-
-      // 4d. Max chunks per minute check
-      const recentChunks = await countRecentWorkspaceChunks(workspace._id, 60 * 1000);
-      if (recentChunks + chunks.length > INGESTION_LIMITS.maxChunksPerMinutePerWorkspace) {
-        return {
-          success: false,
-          error: `Ingestion rate limit exceeded. You can index up to ${INGESTION_LIMITS.maxChunksPerMinutePerWorkspace} chunks per minute. Please try again shortly.`,
-        };
+      // 4c & 4d. Plan chunk quota and plan-tiered chunks per minute checks
+      const chunkLimitError = await checkChunkQuotaAndRateLimit({
+        workspaceId: workspace._id,
+        plan: workspace.plan,
+        chunkCount: chunks.length,
+        quotaFirst: true,
+        chunkQuotaMessage: (currentChunkCount, maxChunks) =>
+          `Adding this document (${chunks.length} chunks) would exceed your workspace chunk limit (${currentChunkCount}/${maxChunks}).`,
+        rateLimitMessage: (maxChunksPerMinute) =>
+          `Ingestion rate limit exceeded. You can index up to ${maxChunksPerMinute} chunks per minute. Please try again shortly.`,
+      });
+      if (chunkLimitError) {
+        return { success: false, error: chunkLimitError };
       }
 
       // 6. Create document in "pending" status, storing content for retry capability
@@ -492,24 +534,16 @@ export async function retryDocumentAction(workspaceSlug: string, documentId: str
         };
       }
 
-      // 2. Per-Workspace Ingestion Rate Limits (From Database)
-      // Same 10 attempts per hour limit as create
-      const hourlyAttempts = await countRecentWorkspaceIngestAttempts(workspace._id, 3600 * 1000);
-      if (hourlyAttempts >= INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace) {
-        return {
-          success: false,
-          error: `You have reached the maximum of ${INGESTION_LIMITS.maxAttemptsPerHourPerWorkspace} indexing attempts per hour for this workspace. Please try again later.`,
-        };
-      }
-
-      // 3. Plan Quota Checks: retrying a failed/timed-out document must exclude the document itself (Item 4)
-      const planLimits = PLAN_LIMITS[workspace.plan];
-      const docCount = await countWorkspaceDocuments(workspace._id, { excludeDocumentId: doc._id });
-      if (docCount >= planLimits.maxDocuments) {
-        return {
-          success: false,
-          error: `You have reached the maximum document limit (${planLimits.maxDocuments}) for your plan. Please upgrade to add more knowledge base articles.`,
-        };
+      // 2 & 3. Hourly Rate Limits and Plan Document Quota (retrying excludes document itself)
+      const preChunkLimitError = await checkHourlyAndDocumentQuota({
+        workspaceId: workspace._id,
+        plan: workspace.plan,
+        excludeDocumentId: doc._id,
+        docLimitMessage: (maxDocuments) =>
+          `You have reached the maximum document limit (${maxDocuments}) for your plan. Please upgrade to add more knowledge base articles.`,
+      });
+      if (preChunkLimitError) {
+        return { success: false, error: preChunkLimitError };
       }
 
       // 4. Chunk the content losslessly
@@ -518,22 +552,19 @@ export async function retryDocumentAction(workspaceSlug: string, documentId: str
         return { success: false, error: 'Content did not produce any valid text segments.' };
       }
 
-      // 5. Per-minute chunk limit: same limit as create
-      const recentChunks = await countRecentWorkspaceChunks(workspace._id, 60 * 1000);
-      if (recentChunks + chunks.length > INGESTION_LIMITS.maxChunksPerMinutePerWorkspace) {
-        return {
-          success: false,
-          error: `Your workspace has reached the limit of ${INGESTION_LIMITS.maxChunksPerMinutePerWorkspace} chunks per minute. Please wait 60 seconds before indexing more.`,
-        };
-      }
-
-      // Total chunks quota check (excluding old chunks of this document to prevent self-counting)
-      const currentChunks = await countWorkspaceChunks(workspace._id, { excludeDocumentId: doc._id });
-      if (currentChunks + chunks.length > planLimits.maxChunks) {
-        return {
-          success: false,
-          error: `Adding this FAQ would exceed your workspace chunk limit (${planLimits.maxChunks} chunks). Please remove old documents or upgrade your plan.`,
-        };
+      // 5. Plan-tiered per-minute chunk limit and total chunks quota (excluding old chunks of this doc)
+      const chunkLimitError = await checkChunkQuotaAndRateLimit({
+        workspaceId: workspace._id,
+        plan: workspace.plan,
+        chunkCount: chunks.length,
+        excludeDocumentId: doc._id,
+        rateLimitMessage: (maxChunksPerMinute) =>
+          `Your workspace has reached the limit of ${maxChunksPerMinute} chunks per minute. Please wait 60 seconds before indexing more.`,
+        chunkQuotaMessage: (_current, maxChunks) =>
+          `Adding this FAQ would exceed your workspace chunk limit (${maxChunks} chunks). Please remove old documents or upgrade your plan.`,
+      });
+      if (chunkLimitError) {
+        return { success: false, error: chunkLimitError };
       }
 
       // 6. Record Ingestion Attempt in persistent audit log

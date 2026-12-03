@@ -42,13 +42,17 @@ export async function updateAllowedOriginsAction(
 
 export async function updateWidgetDisplaySettingsAction(
   workspaceSlug: string,
-  hideCitationsInWidget: boolean
+  hideCitationsInWidget: boolean,
+  hideSourcesInWidget?: boolean
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const { workspace } = await verifyWorkspaceOwner(workspaceSlug);
 
     await connectDB();
-    await updateWorkspaceDisplaySettings(workspace._id, { hideCitationsInWidget });
+    await updateWorkspaceDisplaySettings(workspace._id, {
+      hideCitationsInWidget,
+      ...(typeof hideSourcesInWidget === 'boolean' ? { hideSourcesInWidget } : {}),
+    });
 
     return { success: true };
   } catch (err: unknown) {

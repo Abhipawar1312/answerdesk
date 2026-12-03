@@ -17,7 +17,7 @@ describe('Greeting and Thanks Detection (greetings.ts)', () => {
     expect(res3.isHandled).toBe(true);
     expect(res3.reply).toContain('Acme Corp');
 
-    for (const casual of ['hii', 'Hiii!', 'hii 👋', 'heyyyy', 'hellooo', 'hlo', 'namaste', 'How are you?', 'what can you do?', 'help']) {
+    for (const casual of ['hii', 'Hiii!', 'hii 👋', 'heyyyy', 'hellooo', 'hlo', 'namaste', 'How are you?', 'what can you do?', 'help', 'i have a doubt', 'i have a question']) {
       const res = detectGreetingOrThanks(casual, 'QuickBite Support');
       expect(res.isHandled).toBe(true);
       expect(res.type).toBe('greeting');

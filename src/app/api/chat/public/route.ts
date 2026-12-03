@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { streamText } from 'ai';
 import { connectDB } from '@/lib/db/mongoose';
 import {
   getPublicWorkspaceBySlug,
@@ -14,7 +13,8 @@ import {
   checkAndRecordGlobalPublicChatBudget,
   VectorIndexMissingError,
 } from '@/lib/db/scoped-queries';
-import { embedQuery, googleAI, classifyAIError } from '@/services/embedding-service';
+import { embedQuery, classifyAIError } from '@/services/embedding-service';
+import { streamChatWithFallback } from '@/services/chat-stream';
 import { buildChatPrompt, detectSystemPromptLeak } from '@/services/prompt-builder';
 import { CHAT_CONFIG, TEST_CHAT_LIMITS } from '@/lib/constants';
 import { getRateLimiter } from '@/lib/rate-limiter';
@@ -216,59 +216,43 @@ export async function POST(req: Request) {
       searchResult.chunks
     );
 
-    // 11. Stream generative answer from Gemini Flash Lite (output length capped at 500 tokens)
-    const chatModel = googleAI(CHAT_CONFIG.model);
-
+    // 11. Stream generative answer from Flash-Lite with automatic model failover (capped at 500 tokens)
     const activeConversationId = conv._id;
     const activeWorkspaceId = workspace._id;
 
-    // Setting: hide citation excerpts in widget & cap excerpt length at 120 chars
+    // Setting: hide citation excerpts or hide sources completely in public widget
     const showSnippets = !workspace.hideCitationsInWidget;
+    const hideSources = Boolean(workspace.hideSourcesInWidget);
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
-        let fullResponseText = '';
-        let attempt = 0;
-
-        while (true) {
-          try {
-            const result = streamText({
-              model: chatModel,
-              system: systemPrompt,
-              prompt: userPrompt,
-              maxOutputTokens: 500,
-            });
-
-            // 1. Stream response deltas
-            for await (const textDelta of result.textStream) {
-              fullResponseText += textDelta;
-              controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify({ type: 'delta', delta: textDelta })}\n\n`)
-              );
-            }
-            break;
-          } catch (streamErr) {
-            const classified = classifyAIError(streamErr, 'chat-stream-public');
-            // Retry ONCE with a short delay if failed before emitting any chunks
-            if (attempt === 0 && fullResponseText === '' && classified.isRateLimit) {
-              attempt++;
-              await new Promise((resolve) => setTimeout(resolve, 500));
-              continue;
-            }
-
+        const streamResult = await streamChatWithFallback({
+          systemPrompt,
+          userPrompt,
+          step: 'chat-stream-public',
+          maxOutputTokens: 500,
+          onDelta: (delta) => {
             controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({
-                  type: 'error',
-                  error: classified.friendlyMessage,
-                })}\n\n`
-              )
+              encoder.encode(`data: ${JSON.stringify({ type: 'delta', delta })}\n\n`)
             );
-            controller.close();
-            return;
-          }
+          },
+        });
+
+        if (!streamResult.ok) {
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                type: 'error',
+                error: streamResult.error,
+              })}\n\n`
+            )
+          );
+          controller.close();
+          return;
         }
+
+        const fullResponseText = streamResult.text;
 
         try {
           // Safety check: ensure answer does not repeat or leak system prompt text
@@ -286,17 +270,19 @@ export async function POST(req: Request) {
             showSnippets
           );
 
-          // 3. Emit actually used citations
+          // 3. Emit citations only when workspace does not hide Sources in widget
           controller.enqueue(
             encoder.encode(
               `data: ${JSON.stringify({
                 type: 'citations',
-                citations: usedCitations.map((c) => ({
-                  documentId: c.documentId.toString(),
-                  sourceTitle: c.sourceTitle,
-                  chunkIndex: c.chunkIndex,
-                  textSnippet: c.textSnippet || '',
-                })),
+                citations: hideSources
+                  ? []
+                  : usedCitations.map((c) => ({
+                      documentId: c.documentId.toString(),
+                      sourceTitle: c.sourceTitle,
+                      chunkIndex: c.chunkIndex,
+                      textSnippet: c.textSnippet || '',
+                    })),
               })}\n\n`
             )
           );

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { streamText } from 'ai';
 import { authenticateWorkspaceApi } from '@/lib/auth/dal';
 import { connectDB } from '@/lib/db/mongoose';
 import {
@@ -12,9 +11,10 @@ import {
   checkAndRecordGlobalTestChatBudget,
   VectorIndexMissingError,
 } from '@/lib/db/scoped-queries';
-import { embedQuery, googleAI, classifyAIError } from '@/services/embedding-service';
+import { embedQuery, classifyAIError } from '@/services/embedding-service';
+import { streamChatWithFallback } from '@/services/chat-stream';
 import { buildChatPrompt, detectSystemPromptLeak } from '@/services/prompt-builder';
-import { CHAT_CONFIG, PLAN_LIMITS, TEST_CHAT_LIMITS } from '@/lib/constants';
+import { PLAN_LIMITS, TEST_CHAT_LIMITS } from '@/lib/constants';
 import { detectGreetingOrThanks } from '@/lib/greetings';
 import { resolveUsedCitations, cleanAnswerText } from '@/services/citation-resolver';
 
@@ -206,62 +206,46 @@ export async function POST(req: Request) {
       });
     }
 
-    // 9. ANSWERED CASE: Build injection-resistant prompt & stream Gemini Flash Lite
+    // 9. ANSWERED CASE: Build injection-resistant prompt & stream Flash Lite with automatic failover
     const { systemPrompt, userPrompt } = buildChatPrompt(
       workspace.name,
       message,
       searchResult.chunks
     );
 
-    const model = googleAI(CHAT_CONFIG.model);
-
     const stream = new ReadableStream({
       async start(controller) {
-        let fullAssistantText = '';
-        let attempt = 0;
-
-        while (true) {
-          try {
-            const result = streamText({
-              model,
-              system: systemPrompt,
-              prompt: userPrompt,
-              maxOutputTokens: 500,
-            });
-
-            for await (const delta of result.textStream) {
-              fullAssistantText += delta;
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({
-                    type: 'text-delta',
-                    delta,
-                  })}\n\n`
-                )
-              );
-            }
-            break;
-          } catch (streamErr: unknown) {
-            const classified = classifyAIError(streamErr, 'chat-stream-test');
-            // Retry ONCE with a short delay if failed before emitting any chunks
-            if (attempt === 0 && fullAssistantText === '' && classified.isRateLimit) {
-              attempt++;
-              await new Promise((resolve) => setTimeout(resolve, 500));
-              continue;
-            }
-
+        const streamResult = await streamChatWithFallback({
+          systemPrompt,
+          userPrompt,
+          step: 'chat-stream-test',
+          maxOutputTokens: 500,
+          onDelta: (delta) => {
             controller.enqueue(
               encoder.encode(
                 `data: ${JSON.stringify({
-                  type: 'error',
-                  error: classified.friendlyMessage,
+                  type: 'text-delta',
+                  delta,
                 })}\n\n`
               )
             );
-            controller.close();
-            return;
-          }
+          },
+        });
+
+        if (!streamResult.ok) {
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                type: 'error',
+                error: streamResult.error,
+              })}\n\n`
+            )
+          );
+          controller.close();
+          return;
         }
+
+        const fullAssistantText = streamResult.text;
 
         try {
           // Safety check: ensure answer does not repeat or leak system prompt text

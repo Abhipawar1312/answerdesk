@@ -93,6 +93,12 @@ const EN_BOT_HELP = new Set([
   'what can i ask',
   'help',
   'help me',
+  'i need help',
+  'need help',
+  'i have a doubt',
+  'have a doubt',
+  'i have a question',
+  'have a question',
 ]);
 
 const EN_FAREWELL_OR_ACK = new Set([

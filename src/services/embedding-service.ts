@@ -1,5 +1,5 @@
 import 'server-only';
-import { embed, embedMany, APICallError, NoSuchModelError } from 'ai';
+import { embed, embedMany, APICallError, NoSuchModelError, RetryError } from 'ai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { connectDB } from '@/lib/db/mongoose';
 import { env } from '@/lib/env';
@@ -92,6 +92,20 @@ function isNetworkOrTimeout(err: unknown): boolean {
  * Never leaks upstream error text, prompt text, or secrets; logs only step, error name, and error code.
  */
 export function classifyAIError(err: unknown, step = 'ai-operation'): ClassifiedAIError {
+  // Unwrap AI SDK RetryError so the underlying status code (e.g. 503/429/404) is classified accurately
+  if (RetryError.isInstance(err) && err.lastError) {
+    return classifyAIError(err.lastError, step);
+  }
+
+  if (err instanceof EmbeddingServiceError) {
+    return {
+      friendlyMessage: err.message,
+      isDailyQuota: err.isDailyQuota,
+      isModelNotFound: err.isModelNotFound,
+      isRateLimit: err.isRateLimit,
+    };
+  }
+
   const { name, code } = extractErrorIdentifier(err);
 
   // Network and timeout errors (fetch failed, ECONNRESET, ETIMEDOUT, AbortError) -> retryable
@@ -151,8 +165,8 @@ export function classifyAIError(err: unknown, step = 'ai-operation'): Classified
       };
     }
 
-    // 3. HTTP 503 / Service Unavailable / isRetryable
-    if (statusCode === 503 || err.isRetryable) {
+    // 3. HTTP 502 / 503 / 504 / Service Unavailable / isRetryable
+    if (statusCode === 502 || statusCode === 503 || statusCode === 504 || err.isRetryable) {
       console.error(`[AI Error]: step=${step}, name=APICallError, code=${statusCode || 503}`);
       return {
         friendlyMessage: 'The assistant is temporarily unavailable. Please try again shortly.',

@@ -19,6 +19,7 @@ export interface IWorkspace {
   dailyMessageCap?: number;
   billingCycleAnchor?: Date;
   hideCitationsInWidget?: boolean;
+  hideSourcesInWidget?: boolean;
   allowedOrigins: string[];
   ingestLockUntil?: Date | null;
   ingestLockToken?: string | null;
@@ -46,6 +47,7 @@ const WorkspaceSchema = new Schema<IWorkspace>(
     dailyMessageCap: { type: Number, default: 50 },
     billingCycleAnchor: { type: Date, default: Date.now },
     hideCitationsInWidget: { type: Boolean, default: false },
+    hideSourcesInWidget: { type: Boolean, default: false },
     allowedOrigins: { type: [String], default: [] },
     ingestLockUntil: { type: Date, default: null },
     ingestLockToken: { type: String, default: null },

@@ -20,6 +20,7 @@ interface SettingsClientProps {
   workspaceName?: string;
   allowedOrigins: string[];
   hideCitationsInWidget?: boolean;
+  hideSourcesInWidget?: boolean;
   plan: WorkspacePlan;
   billingInterval?: BillingInterval | null;
   scheduledPlan?: WorkspacePlan | null;
@@ -34,6 +35,7 @@ export function SettingsClient({
   workspaceSlug,
   allowedOrigins: initialOrigins,
   hideCitationsInWidget: initialHideCitations = false,
+  hideSourcesInWidget: initialHideSources = false,
   plan: initialPlan,
   billingInterval: initialBillingInterval = null,
   scheduledPlan: initialScheduledPlan = null,
@@ -56,6 +58,7 @@ export function SettingsClient({
   }, [usage]);
   const [origins, setOrigins] = useState<string[]>(initialOrigins);
   const [hideCitations, setHideCitations] = useState(initialHideCitations);
+  const [hideSources, setHideSources] = useState(initialHideSources);
   const [isSavingDisplay, setIsSavingDisplay] = useState(false);
   const [displaySuccess, setDisplaySuccess] = useState(false);
   const [newOrigin, setNewOrigin] = useState('');
@@ -158,7 +161,7 @@ export function SettingsClient({
     setDisplaySuccess(false);
 
     try {
-      const res = await updateWidgetDisplaySettingsAction(workspaceSlug, hideCitations);
+      const res = await updateWidgetDisplaySettingsAction(workspaceSlug, hideCitations, hideSources);
       if (res.success) {
         setDisplaySuccess(true);
         setTimeout(() => setDisplaySuccess(false), 3000);
@@ -645,6 +648,19 @@ export function SettingsClient({
           <div className="text-xs">
             <span className="font-semibold text-foreground block">Hide document text snippets in public widget</span>
             <span className="text-muted-foreground">Only document titles will appear as references without raw body excerpts.</span>
+          </div>
+        </label>
+
+        <label className="flex items-center gap-3 p-3.5 rounded-xl border border-border/70 bg-muted/20 cursor-pointer hover:bg-muted/30 transition-colors">
+          <input
+            type="checkbox"
+            checked={hideSources}
+            onChange={(e) => setHideSources(e.target.checked)}
+            className="rounded border-border text-primary focus:ring-0 w-4 h-4"
+          />
+          <div className="text-xs">
+            <span className="font-semibold text-foreground block">Hide Sources completely in public widget</span>
+            <span className="text-muted-foreground">Visitors see only the AI reply with no Sources pills or document titles underneath.</span>
           </div>
         </label>
 

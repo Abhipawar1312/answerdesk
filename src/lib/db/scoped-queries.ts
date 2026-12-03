@@ -808,6 +808,7 @@ export interface PublicWorkspace {
   messageLimit: number;
   monthlyMessageCount: number;
   hideCitationsInWidget?: boolean;
+  hideSourcesInWidget?: boolean;
   plan: WorkspacePlan;
 }
 
@@ -825,6 +826,7 @@ export async function getPublicWorkspaceBySlug(slug: string): Promise<PublicWork
       messageLimit: 1,
       monthlyMessageCount: 1,
       hideCitationsInWidget: 1,
+      hideSourcesInWidget: 1,
       plan: 1,
     }
   ).lean<PublicWorkspace>();
@@ -1049,12 +1051,15 @@ export async function updateWorkspaceAllowedOrigins(
  */
 export async function updateWorkspaceDisplaySettings(
   workspaceId: string | Types.ObjectId,
-  settings: { hideCitationsInWidget?: boolean }
+  settings: { hideCitationsInWidget?: boolean; hideSourcesInWidget?: boolean }
 ): Promise<boolean> {
   const wId = toObjectId(workspaceId);
   const updateData: Record<string, unknown> = {};
   if (typeof settings.hideCitationsInWidget === 'boolean') {
     updateData.hideCitationsInWidget = settings.hideCitationsInWidget;
+  }
+  if (typeof settings.hideSourcesInWidget === 'boolean') {
+    updateData.hideSourcesInWidget = settings.hideSourcesInWidget;
   }
 
   const result = await Workspace.updateOne({ _id: wId }, { $set: updateData });

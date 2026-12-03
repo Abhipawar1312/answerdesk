@@ -362,5 +362,60 @@ describe('Owner Test Chat API Route (/api/chat/test)', () => {
     // monthlyMessageCount MUST remain unchanged at 5
     expect(ws?.monthlyMessageCount).toBe(5);
   });
+
+  it('automatically fails over to fallback Flash-Lite model when primary returns 503', async () => {
+    const doc = await createWorkspaceDocument(workspaceId, {
+      title: 'Order Policy',
+      fileType: 'faq',
+      uploadedBy: ownerId,
+    });
+    await updateWorkspaceDocumentStatus(workspaceId, doc._id, { status: 'ready' });
+    await insertWorkspaceDocumentChunks(workspaceId, doc._id, [
+      {
+        chunkIndex: 0,
+        content: 'Address changes are not allowed once payment succeeds.',
+        tokenCount: 10,
+        embedding: dummyVector,
+        metadata: { sourceTitle: 'Order Policy' },
+      },
+    ]);
+
+    const overloadError = new aiModule.APICallError({
+      message: '503 high demand',
+      url: 'https://generativelanguage.googleapis.com',
+      requestBodyValues: {},
+      statusCode: 503,
+      isRetryable: true,
+    });
+
+    vi.mocked(aiModule.streamText)
+      .mockReturnValueOnce({
+        textStream: (async function* () {
+          if (Date.now() < 0) yield '';
+          throw overloadError;
+        })(),
+      } as unknown as ReturnType<typeof aiModule.streamText>)
+      .mockReturnValueOnce({
+        textStream: (async function* () {
+          yield 'Recovered on fallback model.';
+        })(),
+      } as unknown as ReturnType<typeof aiModule.streamText>);
+
+    const req = new Request('http://localhost/api/chat/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceSlug: 'acme-test',
+        message: 'Can I change address after payment?',
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('Recovered on fallback model.');
+    expect(text).not.toContain('"type":"error"');
+    expect(aiModule.streamText).toHaveBeenCalledTimes(2);
+  });
 });
 

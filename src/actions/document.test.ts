@@ -761,6 +761,70 @@ describe('Document Upload Action & Storage Key Security', () => {
 
         lockSpy.mockRestore();
       });
+
+      it('scales hourly attempt and per-minute chunk limits for Pro and Business plans', async () => {
+        try {
+          // Seed 10 attempts and 16 recent chunks (which block Free plan)
+          await recordIngestAttempt(workspaceId, {
+            attemptType: 'create',
+            chunkCount: 16,
+            status: 'success',
+          });
+          for (let i = 0; i < 9; i++) {
+            await recordIngestAttempt(workspaceId, {
+              attemptType: 'create',
+              chunkCount: 0,
+              status: 'success',
+            });
+          }
+
+          await Workspace.updateOne({ _id: workspaceId }, { $set: { plan: 'pro' } });
+          const proFile = new File(
+            ['Pro workspace onboarding content that should bypass Free limits.'],
+            'pro-guide.md',
+            { type: 'text/markdown' }
+          );
+          const proForm = new FormData();
+          proForm.append('workspaceSlug', 'storage-ws');
+          proForm.append('file', proFile);
+          const proRes = await uploadDocumentAction(proForm);
+          expect(proRes.success).toBe(true);
+
+          // Pushing Business attempts to 60 still succeeds on Business (120/hr cap), while 120 blocks
+          await Workspace.updateOne({ _id: workspaceId }, { $set: { plan: 'premium' } });
+          for (let i = 0; i < 49; i++) {
+            await recordIngestAttempt(workspaceId, {
+              attemptType: 'create',
+              chunkCount: 0,
+              status: 'success',
+            });
+          }
+          const bizRes = await createFaqDocumentAction({
+            workspaceSlug: 'storage-ws',
+            title: 'Business 61st Attempt FAQ',
+            content: 'Business plan allows bulk onboarding beyond 60 attempts per hour.',
+          });
+          expect(bizRes.success).toBe(true);
+
+          // Reach 120 attempts and verify Business blocks at 120
+          for (let i = 0; i < 59; i++) {
+            await recordIngestAttempt(workspaceId, {
+              attemptType: 'create',
+              chunkCount: 0,
+              status: 'success',
+            });
+          }
+          const bizBlockedRes = await createFaqDocumentAction({
+            workspaceSlug: 'storage-ws',
+            title: 'Business 121st Attempt FAQ',
+            content: 'Exceeds Business 120 attempts per hour.',
+          });
+          expect(bizBlockedRes.success).toBe(false);
+          expect(bizBlockedRes.error).toContain('maximum of 120 indexing attempts per hour');
+        } finally {
+          await Workspace.updateOne({ _id: workspaceId }, { $set: { plan: 'free' } });
+        }
+      });
     });
   });
 });

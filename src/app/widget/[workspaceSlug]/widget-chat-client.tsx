@@ -28,6 +28,7 @@ interface WidgetChatClientProps {
   workspaceSlug: string;
   initialVisitorId: string;
   initialHostOrigin?: string;
+  hideSources?: boolean;
 }
 
 export function WidgetChatClient({
@@ -35,6 +36,7 @@ export function WidgetChatClient({
   workspaceSlug,
   initialVisitorId,
   initialHostOrigin,
+  hideSources = false,
 }: WidgetChatClientProps) {
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [input, setInput] = useState('');
@@ -95,8 +97,8 @@ export function WidgetChatClient({
     setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
     setIsStreaming(true);
 
-    const markAssistantError = () => {
-      const fallback = 'Something went wrong. Please try again.';
+    const markAssistantError = (errMsg?: string) => {
+      const fallback = errMsg || 'Something went wrong. Please try again.';
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === assistantPlaceholderId
@@ -126,7 +128,8 @@ export function WidgetChatClient({
       });
 
       if (!response.ok) {
-        markAssistantError();
+        const errorData = await response.json().catch(() => ({}));
+        markAssistantError(typeof errorData?.error === 'string' ? errorData.error : undefined);
         return;
       }
 
@@ -185,7 +188,7 @@ export function WidgetChatClient({
                 )
               );
             } else if (data.type === 'error') {
-              markAssistantError();
+              markAssistantError(typeof data.error === 'string' ? data.error : undefined);
               return;
             }
           } catch {
@@ -315,7 +318,7 @@ export function WidgetChatClient({
                 </div>
 
                 {/* Citations block for assistant responses */}
-                {msg.citations && msg.citations.length > 0 && (
+                {!hideSources && msg.citations && msg.citations.length > 0 && (
                   <div className="flex flex-col gap-1 mt-1 pl-8 max-w-[85%]">
                     <span className="text-[10px] font-medium text-muted-foreground">Sources</span>
                     <div className="flex flex-wrap gap-1">

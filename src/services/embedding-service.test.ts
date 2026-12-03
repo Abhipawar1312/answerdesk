@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { APICallError, NoSuchModelError } from 'ai';
+import { APICallError, NoSuchModelError, RetryError } from 'ai';
 import * as aiModule from 'ai';
 import {
   embedDocumentChunks,
@@ -398,6 +398,33 @@ describe('Embedding Service', () => {
       expect(consoleErrorSpy).toHaveBeenCalledWith('[AI Error]: step=secure-step, name=CustomLeakyError, code=UNKNOWN');
       expect(consoleErrorSpy).not.toHaveBeenCalledWith(expect.stringContaining('AIzaSySecret123'));
       expect(consoleErrorSpy).not.toHaveBeenCalledWith(expect.stringContaining('Customer Secret Info'));
+
+      consoleErrorSpy.mockRestore();
+    });
+
+    it('unwraps RetryError to classify underlying 503 UNAVAILABLE APICallError accurately', () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const inner503 = new APICallError({
+        message: 'This model is currently experiencing high demand.',
+        url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse',
+        requestBodyValues: {},
+        statusCode: 503,
+        isRetryable: true,
+      });
+      const retryErr = new RetryError({
+        message: 'Failed after 3 attempts.',
+        reason: 'maxRetriesExceeded',
+        errors: [inner503],
+      });
+
+      const classified = classifyAIError(retryErr, 'chat-stream-public');
+      expect(classified.isRateLimit).toBe(true);
+      expect(classified.friendlyMessage).toBe(
+        'The assistant is temporarily unavailable. Please try again shortly.'
+      );
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        '[AI Error]: step=chat-stream-public, name=APICallError, code=503'
+      );
 
       consoleErrorSpy.mockRestore();
     });

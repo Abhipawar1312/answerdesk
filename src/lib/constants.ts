@@ -32,6 +32,8 @@ export const PLAN_LIMITS = {
     maxDocuments: 5,
     maxChunks: 200,
     maxFileSizeMB: 5,
+    maxIngestionAttemptsPerHour: 10,
+    maxChunksPerMinute: 15,
     testMessagesPerHour: 20,
     allowedFileTypes: ['application/pdf', 'text/plain', 'text/markdown'],
   },
@@ -42,6 +44,8 @@ export const PLAN_LIMITS = {
     maxDocuments: 50,
     maxChunks: 2500,
     maxFileSizeMB: 20,
+    maxIngestionAttemptsPerHour: 60,
+    maxChunksPerMinute: 30,
     testMessagesPerHour: 20,
     allowedFileTypes: ['application/pdf', 'text/plain', 'text/markdown'],
   },
@@ -52,6 +56,8 @@ export const PLAN_LIMITS = {
     maxDocuments: 100,
     maxChunks: 5000,
     maxFileSizeMB: 25,
+    maxIngestionAttemptsPerHour: 120,
+    maxChunksPerMinute: 40,
     testMessagesPerHour: 50,
     allowedFileTypes: ['application/pdf', 'text/plain', 'text/markdown'],
   },
@@ -202,6 +208,7 @@ export const EMBEDDING_CONFIG = {
 
 export const CHAT_CONFIG = {
   model: 'gemini-3.1-flash-lite',
+  fallbackModels: ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'],
   unansweredFallbackMessage:
     'I do not have enough information in the knowledge base to answer this question. Please reach out to customer support for further assistance.',
 } as const;

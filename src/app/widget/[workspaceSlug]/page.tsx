@@ -43,6 +43,7 @@ async function WidgetContent({ params, searchParams }: PageProps) {
         messageLimit: 100,
         monthlyMessageCount: 0,
         hideCitationsInWidget: false,
+        hideSourcesInWidget: false,
         plan: 'free',
       } as unknown as PublicWorkspace;
     } else {
@@ -56,6 +57,7 @@ async function WidgetContent({ params, searchParams }: PageProps) {
       workspaceSlug={workspace.slug}
       initialVisitorId={visitorId || 'vis_default'}
       initialHostOrigin={hostOrigin}
+      hideSources={Boolean(workspace.hideSourcesInWidget)}
     />
   );
 }

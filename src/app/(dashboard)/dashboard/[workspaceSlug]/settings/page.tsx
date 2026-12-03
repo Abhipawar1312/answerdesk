@@ -48,6 +48,7 @@ async function SettingsData({
         workspaceName={workspace.name}
         allowedOrigins={workspace.allowedOrigins || []}
         hideCitationsInWidget={Boolean(workspace.hideCitationsInWidget)}
+        hideSourcesInWidget={Boolean(workspace.hideSourcesInWidget)}
         plan={workspace.plan}
         billingInterval={workspace.billingInterval ?? null}
         scheduledPlan={workspace.scheduledPlan ?? null}

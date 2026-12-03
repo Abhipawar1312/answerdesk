@@ -336,6 +336,46 @@ describe('Public Chat API Route (/api/chat/public)', () => {
     expect(bodyText).not.toContain('supersecret123');
   });
 
+  it('omits all citations from SSE stream when workspace has hideSourcesInWidget enabled', async () => {
+    await Workspace.updateOne({ _id: workspaceId }, { $set: { hideSourcesInWidget: true } });
+
+    const doc = await createWorkspaceDocument(workspaceId, {
+      title: 'Private Source Name',
+      fileType: 'faq',
+      uploadedBy: ownerId,
+    });
+    await updateWorkspaceDocumentStatus(workspaceId, doc._id, { status: 'ready' });
+    await insertWorkspaceDocumentChunks(workspaceId, doc._id, [
+      {
+        chunkIndex: 0,
+        content: 'Standard refund arrives in 5 to 10 business days.',
+        embedding: dummyVector,
+        tokenCount: 10,
+        metadata: { sourceTitle: 'Private Source Name' },
+      },
+    ]);
+
+    const req = new Request('http://localhost/api/chat/public', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://allowed-domain.com',
+      },
+      body: JSON.stringify({
+        workspaceSlug: 'public-test',
+        message: 'When will my refund arrive?',
+        visitorId: 'visitor-nosources',
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+
+    const bodyText = await res.text();
+    expect(bodyText).toContain('"citations":[]');
+    expect(bodyText).not.toContain('Private Source Name');
+  });
+
   it('rejects requests when workspace daily cap is reached with a 429 daily message limit notice', async () => {
     // Set daily cap to 1 and fill it
     await Workspace.updateOne(
@@ -520,5 +560,137 @@ describe('Public Chat API Route (/api/chat/public)', () => {
     // monthlyMessageCount MUST NOT increment for deflected queries
     const ws = await Workspace.findById(workspaceId).lean();
     expect(ws?.monthlyMessageCount).toBe(5);
+  });
+
+  it('automatically fails over to fallback Flash-Lite model when primary returns 503 UNAVAILABLE', async () => {
+    const doc = await createWorkspaceDocument(workspaceId, {
+      title: 'Delivery Address Policy',
+      fileType: 'faq',
+      uploadedBy: ownerId,
+    });
+    await updateWorkspaceDocumentStatus(workspaceId, doc._id, { status: 'ready' });
+    await insertWorkspaceDocumentChunks(workspaceId, doc._id, [
+      {
+        chunkIndex: 0,
+        content: 'You cannot change the delivery address after payment is completed.',
+        embedding: dummyVector,
+        tokenCount: 14,
+        metadata: { sourceTitle: 'Delivery Address Policy' },
+      },
+    ]);
+
+    const overloadError = new aiModule.APICallError({
+      message: 'This model is currently experiencing high demand.',
+      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse',
+      requestBodyValues: {},
+      statusCode: 503,
+      isRetryable: true,
+    });
+
+    const failingStream = {
+      textStream: (async function* () {
+        if (Date.now() < 0) yield '';
+        throw overloadError;
+      })(),
+    } as unknown as ReturnType<typeof aiModule.streamText>;
+
+    const fallbackStream = {
+      textStream: (async function* () {
+        yield 'Delivery address cannot be changed after paying.';
+      })(),
+    } as unknown as ReturnType<typeof aiModule.streamText>;
+
+    vi.mocked(aiModule.streamText)
+      .mockReturnValueOnce(failingStream)
+      .mockReturnValueOnce(fallbackStream);
+
+    const req = new Request('http://localhost/api/chat/public', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://allowed-domain.com',
+      },
+      body: JSON.stringify({
+        workspaceSlug: 'public-test',
+        message: 'can i change delivery address after paying',
+        visitorId: 'visitor-failover',
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const bodyText = await res.text();
+    expect(bodyText).toContain('Delivery address cannot be changed after paying.');
+    expect(bodyText).not.toContain('"type":"error"');
+    expect(aiModule.streamText).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(aiModule.streamText).mock.calls[0]?.[0]).toMatchObject({
+      maxRetries: 0,
+    });
+  });
+
+  it('emits friendly 503 unavailable error without incrementing quota when all models fail', async () => {
+    await Workspace.updateOne({ _id: workspaceId }, { $set: { monthlyMessageCount: 2 } });
+
+    const doc = await createWorkspaceDocument(workspaceId, {
+      title: 'Support Policy',
+      fileType: 'faq',
+      uploadedBy: ownerId,
+    });
+    await updateWorkspaceDocumentStatus(workspaceId, doc._id, { status: 'ready' });
+    await insertWorkspaceDocumentChunks(workspaceId, doc._id, [
+      {
+        chunkIndex: 0,
+        content: 'Support is available Monday to Friday.',
+        embedding: dummyVector,
+        tokenCount: 8,
+        metadata: { sourceTitle: 'Support Policy' },
+      },
+    ]);
+
+    const overloadError = new aiModule.RetryError({
+      message: 'Failed after 3 attempts.',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new aiModule.APICallError({
+          message: 'High demand',
+          url: 'https://generativelanguage.googleapis.com',
+          requestBodyValues: {},
+          statusCode: 503,
+          isRetryable: true,
+        }),
+      ],
+    });
+
+    vi.mocked(aiModule.streamText).mockImplementation(
+      () =>
+        ({
+          textStream: (async function* () {
+            if (Date.now() < 0) yield '';
+            throw overloadError;
+          })(),
+        }) as unknown as ReturnType<typeof aiModule.streamText>
+    );
+
+    const req = new Request('http://localhost/api/chat/public', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://allowed-domain.com',
+      },
+      body: JSON.stringify({
+        workspaceSlug: 'public-test',
+        message: 'When is support available?',
+        visitorId: 'visitor-all-503',
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const bodyText = await res.text();
+    expect(bodyText).toContain('"type":"error"');
+    expect(bodyText).toContain('temporarily unavailable');
+
+    const ws = await Workspace.findById(workspaceId).lean();
+    expect(ws?.monthlyMessageCount).toBe(2);
   });
 });
